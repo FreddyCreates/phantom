@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
 from judge_muse import validate_response
 from test_judge_muse import raw
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def muse(messages):
@@ -28,8 +30,8 @@ with tempfile.TemporaryDirectory() as tmp:
    pick(initial)
    expect(page.locator("#review-draft")).to_have_text("Revisar" if initial=="es-ES" else "مراجعة")
    page.locator("#provider-status").evaluate("(e)=>e.textContent='Fixture demo'");page.screenshot(path=f"/tmp/phantom-locale-home-{initial}-{w}.png")
-   page.locator("#voice").click();assert page.evaluate("window.fixtureLang")==initial
-   page.locator("#voice").click()
+   open_voice_options(page);page.locator("#voice").click();assert page.evaluate("window.fixtureLang")==initial
+   open_voice_options(page);page.locator("#voice").click()
    page.locator("#voice-draft").fill("Hola Phantom" if initial=="es-ES" else "مرحبا فانتوم")
    page.locator("#run").click()
    answer="Respuesta de prueba" if initial=="es-ES" else "إجابة تجريبية"

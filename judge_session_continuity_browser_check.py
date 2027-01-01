@@ -36,12 +36,12 @@ with tempfile.TemporaryDirectory() as tmp:
     page.goto(root);expect(page.get_by_text("Second fixture chat",exact=True)).to_be_visible(timeout=10000)
     assert page.locator(".message.user .bubble").all_text_contents()[:3]==["First fixture chat","Research Synthetic research topic","Second fixture chat"]
     if width==390:page.locator("#mobile-chat").click()
-    page.locator("#research").click();expect(page.locator("#run")).to_be_disabled();expect(page.locator("#status")).to_contain_text("one attempt was consumed")
+    page.locator("#composer-plus").click();page.locator('[data-tool-target="research"]').click();expect(page.locator("#run")).to_be_disabled();expect(page.locator("#status")).to_contain_text("one attempt was consumed")
     if width==390:page.locator("#mobile-workspace").click()
     page.locator("#live-browser").click();page.locator("#source").click();expect(page.locator("#receipt")).to_contain_text("no retained source text");expect(page.locator("#copy-artifact-source")).to_be_hidden()
     page.locator("#receipts").click();expect(page.locator("#receipt")).to_contain_text(capture["sha256"])
     page.locator("#live-build").click();page.locator("#source").click();expect(page.locator("#receipt")).to_contain_text("Focus on what matters.")
-    context.clear_cookies();page.evaluate("refresh()");expect(page.locator("#work")).to_be_hidden();expect(page.locator("#messages")).to_have_text("");expect(page.locator("#receipt")).to_have_text("");expect(page.locator("#document")).to_have_text("");assert page.locator("#frame").get_attribute("srcdoc") is None;assert page.locator("#download").get_attribute("href") is None;assert page.locator("#browser-image").get_attribute("src") is None;expect(page.locator("#live-build")).to_be_disabled();assert not posts,posts;assert not errors,errors
+    context.clear_cookies();page.evaluate("refresh()");expect(page.locator("#work")).to_be_hidden();expect(page.locator("#messages")).to_have_text("");expect(page.locator("#receipt")).to_have_text("");expect(page.locator("#document")).to_have_text("");assert page.locator("#frame").get_attribute("srcdoc") is None;assert page.locator("#download").get_attribute("href") is None;assert page.locator("#browser-image").get_attribute("src") is None;expect(page.locator("#live-build")).to_have_attribute("title","Start a new reviewed request");expect(page.locator("#conversation-drawer")).to_be_hidden();expect(page.locator("#conversation-list")).to_be_empty();assert not posts,posts;assert not errors,errors
     context.close();print("PASS",width,"exact chronological records, quota reason, missing capture source, 401 clears prior private UI, no browser POST or external request")
    browser.close()
  finally:srv.shutdown();srv.server_close()

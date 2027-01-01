@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
 from phantom import scholarly
 from test_judge_described_research import TOPICS
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def fetch(url):
@@ -29,8 +31,8 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator("#voice-draft")).to_have_value("Can you research this for me?");expect(page.locator("#review")).to_be_hidden()
    page.locator("#clear").click()
    if w==390:
-    page.locator("#voice").click();page.evaluate("""text=>{window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit(text);window.fixtureSpeech.onspeechend()}""","Research "+topic);page.locator("#voice").click();page.locator("#review-draft").click()
-   else:page.locator("#voice-draft").fill("Research "+topic);page.locator("#review-draft").click()
+    open_voice_options(page);page.locator("#voice").click();page.evaluate("""text=>{window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit(text);window.fixtureSpeech.onspeechend()}""","Research "+topic);open_voice_options(page);page.locator("#voice").click();page.locator("#review-draft").click()
+   else:page.locator("#voice-draft").fill("Research "+topic)
    expect(page.locator("#consent-text")).to_have_text("Search this public topic")
    expect(page.locator("#voice-draft")).to_have_value("Research "+topic);expect(page.locator("#run")).to_be_enabled()
    assert not [r for r in requests if r[1]!="GET"]

@@ -69,12 +69,12 @@ def pdf_evidence(url,pages):
     if not evidence:raise Problem("No text extracted")
     return {"sha256":hashlib.sha256(blob).hexdigest(),"observed":int(time.time()),"pages":evidence}
 
-def scholarly(query,fetch=request_json,arxiv=None):
+def scholarly(query,fetch=request_json,arxiv=None,*,ranker=None,abstract_first=False):
     # Only two fixed public research indexes, never navigate arbitrary URLs from results.
     q=text(query,400)
     records=[]; coverage=[]
     specs=[
-       ("Crossref","https://api.crossref.org/works?"+urllib.parse.urlencode({"query.bibliographic":q,"rows":6,"select":"DOI,title,author,published,container-title"})),
+       ("Crossref","https://api.crossref.org/works?"+urllib.parse.urlencode({"query.bibliographic":q,"rows":6,"select":"DOI,title,author,published,container-title"+(",abstract" if abstract_first else ""),**({"filter":"has-abstract:true"} if abstract_first else {})})),
        ("Europe PMC","https://www.ebi.ac.uk/europepmc/webservices/rest/search?"+urllib.parse.urlencode({"query":q,"format":"json","resultType":"core","pageSize":5}))]
     for provider,url in specs:
         try:
@@ -88,7 +88,8 @@ def scholarly(query,fetch=request_json,arxiv=None):
                     if not title: continue
                     authors=", ".join(plain(x.get("family","")) for x in r.get("author",[])[:4])
                     year=r.get("published",{}).get("date-parts",[[None]])[0][0]
-                    records.append(dict(provider=provider,title=title,authors=authors,year=str(year or ""),url="https://doi.org/"+urllib.parse.quote(doi,safe="/:;()"),doi=doi.lower(),basis="bibliographic metadata"))
+                    abstract=plain(r.get("abstract",""))[:1400] if abstract_first and isinstance(r.get("abstract"),str) else ""
+                    records.append(dict(provider=provider,title=title,authors=authors,year=str(year or ""),url="https://doi.org/"+urllib.parse.quote(doi,safe="/:;()"),doi=doi.lower(),basis="abstract" if abstract else "bibliographic metadata",**({"abstract":abstract} if abstract else {})))
             else:
                 rows=data["resultList"]["result"]
                 for r in rows[:5]:
@@ -97,7 +98,7 @@ def scholarly(query,fetch=request_json,arxiv=None):
                     title=plain(r.get("title",""))[:350]
                     if not title: continue
                     # Abstracts are evidence context, not copied into downloadable papers.
-                    records.append(dict(provider=provider,title=title,authors=plain(r.get("authorString",""))[:220],year=str(r.get("pubYear",""))[:8],url=f"https://europepmc.org/article/{src}/{sid}",doi=str(r.get("doi","")).lower(),basis="abstract" if r.get("abstractText") else "bibliographic metadata",abstract=plain(r.get("abstractText",""))[:1400]))
+                    records.append(dict(provider=provider,title=title,authors=plain(r.get("authorString",""))[:220],year=str(r.get("pubYear",""))[:8],url=f"https://europepmc.org/article/{src}/{sid}",doi=str(r.get("doi","")).lower(),basis="abstract" if r.get("abstractText") else "bibliographic metadata",abstract=plain(r.get("abstractText",""))[:1400],pmcid=(r.get("pmcid") if isinstance(r.get("pmcid"),str) and re.fullmatch(r"PMC[1-9][0-9]{0,14}",r["pmcid"]) else sid if src=="PMC" and re.fullmatch(r"PMC[1-9][0-9]{0,14}",sid) else None),open_access=r.get("isOpenAccess")=="Y"))
             coverage.append({"provider":provider,"status":"retrieved","count":len(rows)})
         except Exception:
             coverage.append({"provider":provider,"status":"unavailable","count":0})
@@ -128,7 +129,7 @@ def scholarly(query,fetch=request_json,arxiv=None):
     def rank(r):
         words=set(re.findall(r"[a-z0-9]{3,}",r["title"].lower()))
         return (int("pdf" in r),len(terms&words),int("abstract" in r["basis"]))
-    for r in sorted(records,key=rank,reverse=True):
+    for r in sorted(records,key=ranker or rank,reverse=True):
         keys={r["doi"] or r["url"],"title:"+" ".join(re.findall(r"[a-z0-9]+",r["title"].lower()))}
         if seen&keys: continue
         seen.update(keys); out.append({"id":f"S{len(out)+1}",**r})

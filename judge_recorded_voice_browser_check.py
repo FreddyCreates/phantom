@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
 from judge_muse_voice import validate_response,clip_frames
 from test_judge_muse_voice import payload
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def voice(audio,*,reserved_micro_usd):
@@ -26,10 +28,10 @@ with tempfile.TemporaryDirectory() as tmp:
    page.goto("http://127.0.0.1:"+str(srv.server_port))
    expect(page.locator("#record")).to_be_enabled(timeout=10000);expect(page.locator("#record")).to_have_text("Clip");expect(page.locator("#voice")).to_have_text("Dictate")
    assert page.evaluate("window.fixture.requests")==0
-   page.get_by_role("button",name="Start voice recording",exact=True).click();expect(page.locator("#record")).to_have_text("■ Stop")
+   open_voice_options(page);page.get_by_role("button",name="Start voice recording",exact=True).click();expect(page.locator("#record")).to_have_text("■ Stop")
    expect(page.locator("#voice-status")).to_contain_text("Recording locally")
    page.evaluate("window.emitAudio()")
-   page.locator("#record").click()
+   open_voice_options(page);page.locator("#record").click()
    expect(page.locator("#record-review")).to_be_visible();expect(page.locator("#record-duration")).to_contain_text("0.1s")
    expect(page.locator("#transcribe")).to_be_disabled()
    assert not [u for u in requests if u.endswith("/api/session") or u.endswith("/api/voice")]
@@ -46,10 +48,10 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#review-draft").click();expect(page.locator("#app")).to_have_attribute("data-view","work")
    page.locator("#workspace-voice").click();expect(page.locator("#app")).to_have_attribute("data-view","chat")
    expect(page.locator("#voice-status")).to_contain_text("Recording locally")
-   page.evaluate("window.emitAudio()");page.locator("#record").click();expect(page.locator("#record-review")).to_be_visible()
+   page.evaluate("window.emitAudio()");open_voice_options(page);page.locator("#record").click();expect(page.locator("#record-review")).to_be_visible()
    page.locator("#record-cancel").click();expect(page.locator("#record-review")).to_be_hidden()
    assert len([u for u in requests if u.endswith("/api/voice")])==1
-   page.evaluate("window.fixture.denied=true");page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Microphone permission was denied")
+   page.evaluate("window.fixture.denied=true");open_voice_options(page);page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Microphone permission was denied")
    assert len([u for u in requests if u.endswith("/api/voice")])==1
    page.reload();expect(page.locator("#voice-draft")).to_have_value("");expect(page.locator("#record-review")).to_be_hidden()
    assert not errors,errors;assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

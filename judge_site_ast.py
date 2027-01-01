@@ -101,3 +101,21 @@ def site_archive(project,generation):
   write("phantom-manifest.json",canonical(manifest))
   write("REVIEW.txt","Static website source; review every file and destination before publishing. No deployment or external action has been performed.\n")
  return buf.getvalue()
+
+def node_preview_archive(project,generation):
+ # Original site archive stays unchanged; this is an explicitly downloaded
+ # local runtime, with the exact exported manifest bound into trusted server code.
+ from pathlib import Path
+ manifest=site_manifest(project,generation);raw=canonical(manifest)
+ template=Path(__file__).with_name("site-preview-node.mjs").read_text(encoding="utf-8")
+ marker="__PHANTOM_MANIFEST_SHA256__"
+ if template.count(marker)!=1:raise InvalidProject("Local preview runtime unavailable")
+ script=template.replace(marker,hash_bytes(raw.encode()))
+ runtime=io.BytesIO()
+ with zipfile.ZipFile(runtime,"w",compression=zipfile.ZIP_DEFLATED) as z:
+  def write(name,value):
+   info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0));info.external_attr=0o100644<<16;info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,value.encode())
+  for name,text in sorted(project["files"].items()):write(name,text)
+  write("phantom-manifest.json",raw);write("preview.mjs",script)
+  write("PREVIEW.txt","Extract this ZIP into a folder. From that folder run: node preview.mjs\nRequires Node.js 20+; no npm install or account. Open http://127.0.0.1:4173/ on this computer. Ctrl+C stops; preview ends after 30 minutes. If port is busy use node preview.mjs --port 4174.\nLocal static preview only, not a hosted website. No scripts, network calls, credentials, uploads or external deployment. Exact source hashes checked at startup. To publish separately, use the original Project ZIP and review it first.\n")
+ return runtime.getvalue()

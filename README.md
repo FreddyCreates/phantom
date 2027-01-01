@@ -12,14 +12,14 @@ Phantom connects conversation to a working space for research, software source a
 
 ## What you can do
 
-- **Talk with Phantom.** Muse Spark 1.3 answers ordinary questions as Phantom. Your session can recover earlier conversations, and you explicitly choose whether to share them with the next turn.
+- **Talk with Phantom.** With an approved model connector configured, Phantom answers ordinary questions. Your session can recover earlier conversations, and you explicitly choose whether to share them with the next turn.
 - **Research a topic.** Give it a public scholarly topic; it queries Crossref and Europe PMC, creates a real cited source register, and saves a downloadable Markdown file.
 - **Build a project.** Describe a small static HTML/CSS project rather than select a sample. Phantom asks the model for a structured original design and compiles it into validated source. Inspect the inert preview and source tree, then download a verified ZIP. This is a static website builder, not arbitrary code execution.
-- **Work with voice.** Record locally, review the clip and transcription, send the editable request, and optionally hear replies using device speech. The live transcription connector is Meta Muse; browser-native playback is separate.
+- **Work with voice.** Record locally, review the clip and transcription, send the editable request, and optionally hear replies using device speech. An approved transcription connector is optional; browser-native playback is separate.
 - **Return to completed work.** The right workspace keeps tasks, source, artifacts and receipts available across a session. Desktop and mobile share the same task model.
 - **Continue to Senda.** Reviewed service handoffs open real travel eSIM, wallet, swap, send and payment pages in Senda. Transactions and signatures remain entirely with the user.
 
-Phantom's runtime is on Fly Sprites. Reviewed external connector calls go through the Sprite connector rather than placing provider credentials in the public application.
+The runtime can run on Fly Sprites or locally. Reviewed model connector calls can use the Sprite connector rather than placing credentials in the application source.
 
 ## Engineering
 
@@ -32,7 +32,7 @@ The public judge room and the private owner workspace are different trust bounda
 - [Engineering history and run instructions](ENGINEERING.md)
 - [Release evidence](RELEASE-EVIDENCE.md)
 
-The public workspace's Browser lane is a bounded offline Chromium task with a real capture, not unrestricted Internet control. A separate owner-only local interactive browser has been tested and is not exposed to anonymous judges. The physical phone microphone and speaker still require device testing.
+The public workspace's Browser lane is a bounded offline Chromium task with a real capture, not unrestricted Internet control. This public source does not contain a remote interactive browser or external automation connector. The physical phone microphone and speaker still require device testing.
 
 The cover above is an illustration, not an image of physical Phantom hardware.
 
@@ -56,3 +56,14 @@ Do not publish owner capabilities, real user state, connector credentials, or un
 - Forward-only conversation/work ordering, read-only allowance reasons, and expired-session view clearing.
 
 These integrations preserve existing guest and shared model caps; they do not grant owner authority, public deployment rights, external browsing or financial execution. See MULTIPAGE-SITES.md, PHANTOM_LANGUAGES.md, HANDSFREE-REVIEW.md and SESSION-CONTINUITY-REVIEW.md.
+
+
+## Source update • January 1, 2027
+
+- **Natural requests and actual work.** Opt-in structured plans in the same ordinary model turn can propose a public scholarly task or a static website. Review the exact topic or brief and choose Start; the existing workload produces the actual saved artifact. No hidden classification call or automatic external action.
+- **Research relevance.** The two bounded scholarly indexes favor available abstracts, screen substantive concept overlap, deduplicate source identities and inspect up to two reviewed primary sources. Irrelevant leads are excluded; when only relevant metadata exists, a source register is retained instead of an unsupported paper.
+- **Voice and conversation history.** Native WebAudio microphone frames, local pause detection with explicit transcript review, on-device speech retry and scoped conversation history. Remaining guest allowances are visible. Physical iPhone hardware and every device speech engine are not certified.
+- **Saved work.** Scoped chats and selected artifacts reopen, including user-reviewed image uploads (PNG/JPEG, normalized server-side; no model vision or encrypted-vault claim), downloadable research source/PDF where supported and verified multipage site files.
+- **Portable local website preview.** Download the Node preview ZIP, extract it, run `node preview.mjs` on a computer with Node 20+, and open `http://127.0.0.1:4173/`. Pages, CSS and local assets are verified at startup. This is a bounded local preview, not a hosted deployment; no extra app backend or infrastructure is required.
+
+See [public source verification](PUBLIC-SOURCE-RELEASE.md). This is a source release, not a claim that a hosted service has been updated. Model and transcription providers are disabled by default; `--enable-agent-plans` is opt-in with an existing reviewed model connector. Use a separate empty local guest database and review all generated output before external publication.

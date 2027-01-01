@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
       expect(page.locator('#handsfree-bar')).to_have_attribute('data-phase','speaking',timeout=12000);track_off();assert posts('/api/chat')==1;first=page.evaluate('fixture.utterance.text')
       # Buffered callback during speech is ignored, not a second voice upload.
       page.evaluate('emitAudio(.125,8);emitAudio(0,18)');assert posts('/api/voice')==1
-      page.evaluate('fixture.utterance.onend()');expect(page.locator('#handsfree-status')).to_contain_text('Listening');assert page.evaluate('fixture.tracks.at(-1).enabled');assert page.evaluate('fixture.tracks.length')==1
+      page.evaluate('fixture.utterance.onstart();fixture.utterance.onend()');expect(page.locator('#handsfree-status')).to_contain_text('Listening');assert page.evaluate('fixture.tracks.at(-1).enabled');assert page.evaluate('fixture.tracks.length')==1
       utterance('Tell me more about that.');expect(page.locator('#handsfree-bar')).to_have_attribute('data-phase','speaking',timeout=12000);track_off();assert posts('/api/chat')==2
       assert any(x['content']==first for x in chats[-1] if x['role']=='assistant') and any(x['content']=='What is a moon?' for x in chats[-1] if x['role']=='user')
       tap('#handsfree-interrupt');expect(page.locator('#handsfree-status')).to_contain_text('allowance');assert page.evaluate("fixture.tracks.at(-1).readyState==='ended'")

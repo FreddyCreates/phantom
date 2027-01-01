@@ -4,6 +4,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
 from test_phantom import evidence
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  demo=Demo(Path(tmp)/"judge.sqlite",search=evidence)
  srv=server(demo,0);threading.Thread(target=srv.serve_forever,daemon=True).start()
@@ -16,9 +18,9 @@ with tempfile.TemporaryDirectory() as tmp:
    page.goto("http://127.0.0.1:"+str(srv.server_port))
    expect(page.locator("#sample")).to_be_visible() if w==1280 else expect(page.locator("#voice")).to_be_visible()
    def dictate(text,from_work=False):
-    page.locator("#workspace-voice" if from_work else "#voice").click()
+    open_voice_options(page);page.locator("#workspace-voice" if from_work else "#voice").click()
     page.evaluate("""text=>{window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit(text);window.fixtureSpeech.onspeechend()}""",text)
-    page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value(text)
+    open_voice_options(page);page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value(text)
    def review_apply():
     page.locator("#review-draft").click();expect(page.locator("#review-draft")).to_have_text("Apply");expect(page.locator("#run")).to_be_disabled();page.locator("#review-draft").click()
    dictate("open workspace")

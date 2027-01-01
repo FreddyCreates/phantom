@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as t:
    page=browser.new_page(viewport={"width":w,"height":h});errors=[];requests=[]
    page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append((r.url,r.method,r.post_data)))
    page.goto(base);expect(page.locator("#provider-status")).to_have_text("Phantom ready")
-   page.locator("#voice-draft").fill(BRIEF);page.locator("#review-draft").click()
+   page.locator("#voice-draft").fill(BRIEF)
    expect(page.locator("#site-mode")).to_have_value("multipage");expect(page.locator("#run")).to_be_enabled()
    page.locator("#site-mode").select_option("single");expect(page.locator("#run")).to_be_enabled()
    page.locator("#site-mode").select_option("multipage");expect(page.locator("#run")).to_be_enabled()

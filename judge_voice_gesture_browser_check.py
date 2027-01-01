@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page=browser.new_page(viewport={"width":w,"height":h},is_mobile=w==390,has_touch=w==390);page.add_init_script(INIT.replace("Object.defineProperty(window,'AudioContext',{value:TestAudioContext});","Object.defineProperty(window,'AudioContext',{value:undefined});Object.defineProperty(window,'webkitAudioContext',{value:TestAudioContext});") if w==390 else INIT)
    errors=[];requests=[];page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append((r.method,r.url)))
    page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(base+"/") else r.abort())
-   page.goto(base);expect(page.locator("#handsfree-toggle")).to_be_enabled();expect(page.locator("#handsfree-toggle")).to_contain_text("Voice chat")
+   page.goto(base);expect(page.locator("#handsfree-toggle")).to_be_enabled();expect(page.locator("#handsfree-toggle")).to_contain_text("Voice")
    page.locator("#handsfree-toggle").click();assert page.locator("#device-voice-picker option").count()==3
    page.locator("#device-voice-picker").select_option("device-b");page.locator("#device-voice-preview").click();assert page.evaluate("fixture.utterance.voice.voiceURI")=="device-b";page.evaluate("fixture.utterance.onend()")
    page.locator("#handsfree-audio-consent").check();page.locator("#handsfree-chat-consent").check();page.locator("#handsfree-start").click()

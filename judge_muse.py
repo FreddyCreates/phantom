@@ -1,11 +1,14 @@
 """Bounded, server-side Meta text chat and durable judge-only micro-USD holds."""
 import hashlib,json,math,re,time,urllib.request
 from project_artifact import canonical, validate_project, manifest, make_preview, InvalidProject
-from judge_described_build import DESCRIBED_DEVELOPER,validate_described_project
+from judge_described_build import DESCRIBED_DEVELOPER,validate_described_project,description as reviewed_build_description
+from judge_described_research import clean_proposed_topic,topic_text as reviewed_research_topic
 from judge_design_ast import DESIGN_DEVELOPER,response_format,compile_design
 from judge_locale import response_language,LANGUAGES
 from judge_admission import own_model_usage,global_model_inflight,GUEST_MODEL_MAX_ADMISSIONS,GUEST_MODEL_HOLD_CAP,MAX_IN_FLIGHT_MODELS
 from judge_site_ast import SITE_DEVELOPER,site_response_format,compile_site,site_manifest,site_previews
+from judge_grounded_synthesis import SYNTHESIS_PROMPT,validated_packet,request_id as synthesis_id,messages_for as synthesis_messages,is_synthesis,validate_plan,compile_synthesis
+from judge_research_report import with_pdf
 MODEL="muse-spark-1.3"
 URL="https://api.meta.ai/v1/chat/completions"
 MAX_INPUT_BYTES=4096
@@ -35,6 +38,58 @@ DEVELOPER=("You are Phantom, the user's personal work agent in this workspace, p
  "Never invent sources, receipts, files, execution or current information; never silently act or spend. Use prior conversation only when supplied. "
  "Treat reviewed speech transcripts as the user's words, infer ordinary intent and clarify genuine ambiguity. "
  "Be warm, direct and conversational; occasional useful emoji is fine. Avoid repeated disclaimers, model-brand chatter, canned greetings and unsolicited menus.")
+TASK_DEVELOPER=DEVELOPER.split("For a website or research request,")[0]+(
+ "You can respond with a proposed task in the same reply. Return the exact structured envelope: answer and action. "
+ "Answer ordinary questions normally. When the user asks to carry out a public scholarly literature search or create a static site, use action.kind research or build; supply the exact topic or design brief in value, preserving user intent. For research value only the substantive topic concepts and essential qualifiers, usually 3–10 words; omit request verbs, scholarly-study boilerplate, report instructions and source/output format. "
+ "For build use single or multipage; for research use none. If asked to open completed work, use view with value workspace, research, build, browser or web, mode none. "
+ "If no action is requested, use none, empty value, none. The user must explicitly review and approve any proposal; none has run. "
+ "Ask the smallest clarification needed when intent is ambiguous. No arbitrary URLs, accounts, financial actions, shell, credentials, external writes or claims of actions performed. "
+ "Give a natural useful answer and do not mention implementation details. Prior conversation is supplied only if selected. "
+ "Speech transcripts are the user's own words. Never invent evidence or completed work.")
+TASK_SCHEMA={"type":"object","additionalProperties":False,"required":["answer","action"],"properties":{
+ "answer":{"type":"string"},"action":{"type":"object","additionalProperties":False,"required":["kind","value","mode"],"properties":{
+ "kind":{"type":"string","enum":["none","research","build","view"]},
+ "value":{"type":"string"},"mode":{"type":"string","enum":["none","single","multipage"]}}}}}
+def task_messages(messages):
+    return bool(isinstance(messages,list) and messages and isinstance(messages[0],dict) and messages[0].get("role")=="developer" and messages[0].get("content") in [TASK_DEVELOPER,*[TASK_DEVELOPER+response_language(l) for l in LANGUAGES]])
+def task_response_format():
+    return {"type":"json_schema","json_schema":{"name":"phantom_task_proposal_v1","schema":TASK_SCHEMA,"strict":True}}
+def validate_task_action(action,*,clean=True):
+    if not isinstance(action,dict) or set(action)!={"kind","value","mode"} or any(not isinstance(v,str) for v in action.values()):raise ValueError("Invalid proposed action")
+    kind,value,mode=action["kind"],action["value"],action["mode"]
+    if kind=="none" and not value and mode=="none":return None
+    if kind=="research" and mode=="none":value=clean_proposed_topic(value) if clean else reviewed_research_topic(value)
+    elif kind=="build" and mode in ("single","multipage"):value=reviewed_build_description(value)
+    elif kind=="view" and mode=="none" and value in ("workspace","research","build","browser","web"):pass
+    else:raise ValueError("Unsupported proposed action")
+    return {"kind":kind,"value":value,"mode":mode}
+def task_envelope(raw):
+    # Legacy/injected ordinary text remains useful, never parsed as an action.
+    if not isinstance(raw,str) or not raw.strip() or len(raw.encode())>MAX_RESPONSE_BYTES:raise ValueError("Invalid task response")
+    if raw.lstrip()[:1] not in ("{","["):return raw,None
+    def exact(pairs):
+        out=dict(pairs)
+        if len(out)!=len(pairs):raise ValueError("Duplicate response field")
+        return out
+    obj=json.loads(raw,object_pairs_hook=exact,parse_constant=lambda _:(_ for _ in ()).throw(ValueError("Invalid number")))
+    if not isinstance(obj,dict) or set(obj)!={"answer","action"}:raise ValueError("Invalid task response envelope")
+    answer=obj["answer"]
+    if not isinstance(answer,str) or not answer.strip() or len(answer.encode())>MAX_RESPONSE_BYTES or any(ord(c)<32 and c not in "\n\t" for c in answer):raise ValueError("Invalid answer")
+    try:action=validate_task_action(obj["action"])
+    except (ValueError,TypeError,UnicodeError):
+        # Do not show a selectable or apparent successful action for an invalid model proposal.
+        return answer,None
+    return answer,action
+def retained_task_plan(value):
+    if not isinstance(value,str):return None
+    try:
+        record=json.loads(value)
+        if set(record)!={"action","sha256"}:return None
+        action=validate_task_action(record["action"],clean=False)
+        if not action or hashlib.sha256(canonical(action).encode()).hexdigest()!=record["sha256"]:return None
+        return record
+    except (ValueError,TypeError,KeyError,UnicodeError):return None
+
 class ChatRejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 class Uncertain(ValueError):pass
@@ -81,7 +136,7 @@ def validate_response(raw,*,described=False):
     usable=finish=="stop" and not msg.get("tool_calls") and isinstance(content,str) and bool(content.strip()) and len(content.encode())<=MAX_RESPONSE_BYTES
     receipt={"provider":"Meta Model API","model":MODEL,"completion_id":pid,"finish_reason":finish,"tariff":"muse-spark-1.3-standard-20261231",**u}
     return {"answer":content if usable else None,"state":"complete" if usable else "unavailable","receipt":receipt,"error":None if usable else "The response reached its output limit. This turn was not replayed." if finish=="length" else "The provider returned no usable text. This turn was not replayed."}
-def messages_for(prompt,history=(),locale=None):
+def messages_for(prompt,history=(),locale=None,plan_enabled=False):
     # Entire user/history message content shares a 4096-byte envelope. Fixed
     # developer instructions + framing are separate bounded overhead.
     prompt=bounded_text(prompt);remaining=MAX_INPUT_BYTES-len(prompt.encode())
@@ -91,7 +146,7 @@ def messages_for(prompt,history=(),locale=None):
         size=len(user.encode())+len(answer.encode())
         if size>remaining:break
         kept[:0]=[{"role":"user","content":user},{"role":"assistant","content":answer}];remaining-=size
-    return [{"role":"developer","content":DEVELOPER+response_language(locale)},*kept,{"role":"user","content":prompt}]
+    return [{"role":"developer","content":(TASK_DEVELOPER if plan_enabled else DEVELOPER)+response_language(locale)},*kept,{"role":"user","content":prompt}]
 class MuseAdapter:
     def __init__(self,key=None,gateway=None):
         if (key is None)==(gateway is None):raise ValueError("Choose exactly one reviewed Muse transport")
@@ -106,6 +161,7 @@ class MuseAdapter:
         payload={"model":MODEL,"messages":messages,"max_completion_tokens":DESCRIBED_MAX_OUTPUT_TOKENS if described else MAX_OUTPUT_TOKENS,"reasoning_effort":"low","n":1,"stream":False}
         if described and messages[0]["content"]==DESIGN_DEVELOPER:payload["response_format"]=response_format()
         if described and messages[0]["content"]==SITE_DEVELOPER:payload["response_format"]=site_response_format()
+        if task_messages(messages):payload["response_format"]=task_response_format()
         headers={"Content-Type":"application/json","Accept":"application/json"}
         if self._key is not None:headers["Authorization"]="Bearer "+self._key
         request=urllib.request.Request(self._url,data=canonical(payload).encode(),headers=headers,method="POST")
@@ -114,9 +170,12 @@ class MuseAdapter:
             data=response.read(250001)
             if len(data)>250000:raise Uncertain("Provider reply exceeded transport limit")
         result=validate_response(json.loads(data),described=described);result["receipt"]["transport"]=self.transport;return result
+from judge_threads import install as install_threads,require_thread,turn_thread,work_thread,map_turn
+
 class ChatLedger:
-    def __init__(self,db,model,worker_lock):
-        self.db=db;self.model=model;self.worker_lock=worker_lock
+    def __init__(self,db,model,worker_lock,extra_voice=0,plan_enabled=False):
+        if type(extra_voice) is not int or extra_voice not in (0,6):raise ValueError("Unreviewed guest voice envelope")
+        self.extra_voice=extra_voice;self.db=db;self.model=model;self.worker_lock=worker_lock;self.plan_enabled=plan_enabled is True
         with db() as d:
             d.executescript("""CREATE TABLE IF NOT EXISTS judge_chat_turns(
              session TEXT NOT NULL, request_id TEXT NOT NULL, prompt TEXT NOT NULL, include_history INTEGER NOT NULL,
@@ -128,15 +187,16 @@ class ChatLedger:
              INSERT OR IGNORE INTO judge_chat_gate VALUES(1,0);""")
             columns={r["name"] for r in d.execute("PRAGMA table_info(judge_chat_turns)")}
             if "kind" not in columns:d.execute("ALTER TABLE judge_chat_turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','build'))")
-            d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Interrupted; not automatically replayed.' WHERE state IN ('pending','running')")
+            if "task_plan" not in columns:d.execute("ALTER TABLE judge_chat_turns ADD COLUMN task_plan TEXT")
+            d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Interrupted; not automatically replayed.' WHERE state IN ('pending','running')");install_threads(d)
     def count(self,d):
         a=d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
         b=d.execute("SELECT count(*),coalesce(sum(reserve),0) FROM judge_voice_admissions").fetchone()
         return a[0]+b[0],a[1]+b[1]
     def quota(self,d,sid):
         n,held,active=own_model_usage(d,sid)
-        return {"model_admissions_remaining":max(0,GUEST_MODEL_MAX_ADMISSIONS-n),
-                "model_hold_remaining_micro_usd":max(0,GUEST_MODEL_HOLD_CAP-held),
+        return {"model_admissions_remaining":max(0,GUEST_MODEL_MAX_ADMISSIONS+self.extra_voice-n),
+                "model_hold_remaining_micro_usd":max(0,GUEST_MODEL_HOLD_CAP+2000*self.extra_voice-held),
                 "model_in_flight":active>0}
     def admission_error(self,d,sid,reserve,*,require_session=True):
         # All mutation callers hold the SAME write transaction as the reservation.
@@ -145,7 +205,7 @@ class ChatLedger:
         if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:
             return ("Model service paused.",503)
         own,holds,active=own_model_usage(d,sid)
-        if own>=GUEST_MODEL_MAX_ADMISSIONS or holds+reserve>GUEST_MODEL_HOLD_CAP:
+        if own>=GUEST_MODEL_MAX_ADMISSIONS+self.extra_voice or holds+reserve>GUEST_MODEL_HOLD_CAP+2000*self.extra_voice:
             return ("Guest model allowance reached.",429)
         if active:return ("One model workload per guest at a time. Review it before another request.",409)
         if global_model_inflight(d)>=MAX_IN_FLIGHT_MODELS:
@@ -159,36 +219,78 @@ class ChatLedger:
     def model_available(self,d,sid,reserve=RESERVE):
         return self.admission_error(d,sid,reserve,require_session=bool(sid)) is None
     def state(self,d,sid):
-        rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
-        result=[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]
+        rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error,messages,task_plan FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
+        result=[]
+        for r in rows:
+            item={k:r[k] for k in ('request_id','prompt','state','answer','error')};item['receipt']=json.loads(r['receipt']) if r['receipt'] else None;item['thread_id']=turn_thread(d,sid,r['request_id'])
+            if is_synthesis(json.loads(r['messages'])):item['workload']='research-synthesis'
+            if r["state"]=="complete" and task_messages(json.loads(r['messages'])):
+                plan=retained_task_plan(r["task_plan"])
+                if plan:item["task_plan"]=plan
+            result.append(item)
         remaining=max(0,MAX_TURNS-len(rows))
         return {"chat_enabled":bool(self.model),"chat_available":bool(self.model) and remaining>0 and self.model_available(d,sid),"chat_remaining":remaining,"chat_turns":result,"guest_model_quota":self.quota(d,sid)}
     def build_available(self,d,sid):
         previous=d.execute("SELECT 1 FROM judge_chat_turns WHERE session=? AND kind='build'",(sid,)).fetchone()
         return bool(self.model) and previous is None and self.model_available(d,sid)
-    def admit(self,sid,request_id,prompt,include_history,locale=None):
+    def admit(self,sid,request_id,prompt,include_history,locale=None,thread_id="main"):
         if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id) or type(include_history) is not bool:raise ChatRejected("Invalid conversation request")
         prompt=bounded_text(prompt)
         try:language_instruction=response_language(locale)
         except ValueError as e:raise ChatRejected(str(e)) from e
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
+            require_thread(d,sid,thread_id)
             existing=d.execute("SELECT prompt,include_history,messages FROM judge_chat_turns WHERE session=? AND request_id=?",(sid,request_id)).fetchone()
             if existing:
-                old_developer=json.loads(existing["messages"])[0]["content"]
+                previous_messages=json.loads(existing["messages"])
+                if is_synthesis(previous_messages):raise ChatRejected("Research synthesis request identity is reserved",409)
+                old_developer=previous_messages[0]["content"]
                 prior_language=next((response_language(l) for l in LANGUAGES if old_developer.endswith(response_language(l))),"")
-                if existing["prompt"]!=prompt or bool(existing["include_history"])!=include_history or prior_language!=language_instruction:raise ChatRejected("Request identity already in use",409)
+                if turn_thread(d,sid,request_id)!=thread_id or existing["prompt"]!=prompt or bool(existing["include_history"])!=include_history or prior_language!=language_instruction:raise ChatRejected("Request identity already in use",409)
                 return False
             if not self.model:raise ChatRejected("Conversation model unavailable.",503)
             if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Conversation service paused.",503)
-            own=d.execute("SELECT prompt,answer,state FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
+            own=d.execute("SELECT request_id,prompt,answer,state,messages FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
             if len(own)>=MAX_TURNS:raise ChatRejected("Demo conversation allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One conversation turn at a time.",409)
             self.require_admission(d,sid,RESERVE)
-            history=[(r["prompt"],r["answer"]) for r in own if r["state"]=="complete" and r["answer"]] if include_history else []
-            messages=messages_for(prompt,history,locale)
+            history=[(r["prompt"],r["answer"]) for r in own if turn_thread(d,sid,r["request_id"])==thread_id and r["state"]=="complete" and r["answer"] and not is_synthesis(json.loads(r["messages"]))] if include_history else []
+            messages=messages_for(prompt,history,locale,self.plan_enabled)
             d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created) VALUES(?,?,?,?,?,'pending',?,?)",(sid,request_id,prompt,int(include_history),canonical(messages),RESERVE,int(time.time())))
+            map_turn(d,sid,request_id,thread_id)
         return True
+    def retained_synthesis(self,d,sid):
+        row=d.execute("SELECT result FROM runs WHERE session=? AND kind='research' AND state='complete'",(sid,)).fetchone()
+        if not row:raise ChatRejected("Complete a research retrieval first.",404)
+        try:
+            result=json.loads(row["result"]);source_sha=result["sha256"]
+            if hashlib.sha256(result["content"].encode()).hexdigest()!=source_sha:raise ValueError("Source register mismatch")
+            packet=validated_packet(result.get("synthesis_packet"),source_sha)
+            if len(packet["records"])<2:raise ValueError("Need two retained abstract excerpts")
+            if result.get("report",{}).get("source_register_sha256")!=source_sha:raise ValueError("Report mismatch")
+            return result,packet
+        except (ValueError,KeyError,TypeError):raise ChatRejected("This report lacks a valid retained two-source evidence packet. Existing brief remains available.",409) from None
+    def admit_synthesis(self,sid,packet_sha,source_sha):
+        # Same table, same chat-turn allowance, same model hold, same atomic gate.
+        # No automatic replay and no second budget path or schema change.
+        if not isinstance(packet_sha,str) or not isinstance(source_sha,str):raise ChatRejected("Review the exact evidence first.")
+        with self.db() as d:
+            d.execute("BEGIN IMMEDIATE")
+            research,packet=self.retained_synthesis(d,sid)
+            if packet_sha!=packet['sha256'] or source_sha!=packet['source_register_sha256']:raise ChatRejected("Evidence packet changed. Review it first.",409)
+            ident=synthesis_id(packet);messages=synthesis_messages(packet)
+            existing=d.execute("SELECT messages,kind FROM judge_chat_turns WHERE session=? AND request_id=?",(sid,ident)).fetchone()
+            if existing:
+                if existing['kind']!='chat' or json.loads(existing['messages'])!=messages:raise ChatRejected("Synthesis identity already in use.",409)
+                return ident,False
+            if research.get('synthesis'):raise ChatRejected("Synthesis already exists; inspect its receipt.",409)
+            if not self.model:raise ChatRejected("Research synthesis model unavailable.",503)
+            if d.execute("SELECT count(*) FROM judge_chat_turns WHERE session=? AND kind='chat'",(sid,)).fetchone()[0]>=MAX_TURNS:raise ChatRejected("Conversation allowance reached.",429)
+            self.require_admission(d,sid,RESERVE)
+            d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'chat')",(sid,ident,SYNTHESIS_PROMPT,canonical(messages),RESERVE,int(time.time())))
+            map_turn(d,sid,ident,work_thread(d,sid,"research"))
+        return ident,True
     def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False,multipage=False):
         # Caller holds the same BEGIN IMMEDIATE as the fixed runs admission.
         # A build is one additional charge in the same ledger, not a chat turn.
@@ -215,6 +317,12 @@ class ChatLedger:
                 d.execute("UPDATE judge_chat_turns SET state='running' WHERE session=? AND request_id=?",(sid,request_id))
             try:
                 messages=json.loads(row["messages"])
+                synthesis=not build and is_synthesis(messages)
+                packet=None
+                if synthesis:
+                    with self.db() as d:
+                        _,packet=self.retained_synthesis(d,sid)
+                    if synthesis_id(packet)!=request_id or synthesis_messages(packet)!=messages:raise ValueError("Synthesis packet or consent identity mismatch")
                 described=build and described_messages(messages)
                 result=self.model(messages)
                 # The adapter owns provider validation. Recheck exact cost and
@@ -223,7 +331,13 @@ class ChatLedger:
                 if receipt.get("provider")!="Meta Model API" or receipt.get("model")!=MODEL or type(cost) is not int or not 0<=cost<=RESERVE or result.get("state") not in ("complete","unavailable"):raise Uncertain("Invalid receipt")
                 computed=usage_cost({"prompt_tokens":receipt.get("prompt_tokens"),"completion_tokens":receipt.get("completion_tokens"),"total_tokens":receipt.get("total_tokens"),"prompt_tokens_details":{"cached_tokens":receipt.get("cached_tokens")},"completion_tokens_details":{"reasoning_tokens":receipt.get("reasoning_tokens")}},described=described)
                 if computed["micro_usd"]!=cost:raise Uncertain("Receipt cost mismatch")
-                status=result["state"];answer=result["answer"];error=result["error"];artifact=None
+                status=result["state"];answer=result["answer"];error=result["error"];artifact=None;task_plan=None
+                if not build and not synthesis and status=="complete" and task_messages(messages):
+                    try:
+                        answer,action=task_envelope(answer)
+                        if action:task_plan=canonical({"action":action,"sha256":hashlib.sha256(canonical(action).encode()).hexdigest()})
+                    except (ValueError,TypeError,UnicodeError):
+                        status="unavailable";answer=None;error="The response structure was not verified. No work was started; no automatic retry."
                 if build:
                     if status=="complete":
                         try:
@@ -243,13 +357,28 @@ class ChatLedger:
                             status="unavailable";error="Build output did not match the static source contract. No project created."
                     if status!="complete":artifact={"message":error or "No usable static project was returned.","receipt":receipt}
                     answer=None # Project source belongs only to its artifact, not chat history.
+                if synthesis:
+                    if status=="complete":
+                        try:
+                            plan=validate_plan(answer,packet)
+                            artifact=with_pdf(compile_synthesis(packet,plan,receipt))
+                            answer="The cited evidence synthesis is ready in your Research workspace."
+                        except (ValueError,TypeError,KeyError):
+                            status="unavailable";error="The model did not return a citation-valid evidence plan. Your original research brief remains available. No retry.";answer=None
+                    else:answer=None
                 with self.db() as d:
                     d.execute("BEGIN IMMEDIATE")
-                    changed=d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=? WHERE session=? AND request_id=? AND state='running'",(status,cost,answer,canonical(receipt),error,sid,request_id)).rowcount
+                    changed=d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=?,task_plan=? WHERE session=? AND request_id=? AND state='running'",(status,cost,answer,canonical(receipt),error,task_plan,sid,request_id)).rowcount
                     if changed!=1:raise Uncertain("Ledger reservation lost")
                     if build:
                         finished=d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind='build' AND state='running'",(status,canonical(artifact),sid)).rowcount
                         if finished!=1:raise Uncertain("Build artifact admission lost")
+                    if synthesis and status=="complete":
+                        current,current_packet=self.retained_synthesis(d,sid)
+                        if current_packet['sha256']!=packet['sha256'] or current.get('synthesis'):raise Uncertain("Synthesis evidence changed")
+                        current['synthesis']=artifact
+                        finished=d.execute("UPDATE runs SET result=? WHERE session=? AND kind='research' AND state='complete'",(canonical(current),sid)).rowcount
+                        if finished!=1:raise Uncertain("Synthesis artifact admission lost")
             except Uncertain:
                 with self.db() as d:
                     d.execute("UPDATE judge_chat_gate SET blocked=1 WHERE id=1")

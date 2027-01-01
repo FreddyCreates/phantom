@@ -13,5 +13,5 @@ class VoiceRouteContract(unittest.TestCase):
   root=Path(__file__).parent
   server=(root/"judge.py").read_text()
   self.assertNotIn("/api/transcribe",server);self.assertNotIn("/api/speak",server)
-  self.assertIn('set(body)!={"kind","consent"}',server)
+  self.assertIn('set(body)-{"thread_id"}!={"kind","consent"}',server)
 if __name__=="__main__":unittest.main()

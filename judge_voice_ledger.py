@@ -4,8 +4,9 @@ from project_artifact import canonical
 from judge_muse_voice import clip_frames,VoiceRejected,VoiceUncertain,VOICE_RESERVE_MICRO_USD,VOICE_MAX_SESSION_ADMISSIONS,MODEL
 from judge_muse import ChatRejected
 class VoiceLedger:
-    def __init__(self,db,adapter,chat_ledger,worker_lock):
-        self.db=db;self.adapter=adapter;self.chat=chat_ledger;self.worker_lock=worker_lock
+    def __init__(self,db,adapter,chat_ledger,worker_lock,session_cap=VOICE_MAX_SESSION_ADMISSIONS):
+        if type(session_cap) is not int or session_cap not in (2,8):raise ValueError("Reviewed recording cap must be 2 or 8")
+        self.session_cap=session_cap;self.db=db;self.adapter=adapter;self.chat=chat_ledger;self.worker_lock=worker_lock
         # Schema is initialized by ChatLedger so every cost reader sees both tables.
         with db() as d:
             columns={r["name"] for r in d.execute("PRAGMA table_info(judge_voice_admissions)")}
@@ -14,7 +15,7 @@ class VoiceLedger:
     def state(self,d,sid):
         from judge_muse import CAP,MAX_ADMISSIONS
         rows=d.execute("SELECT request_id,state,receipt,error,diagnostic FROM judge_voice_admissions WHERE session=? ORDER BY rowid",(sid,)).fetchall()
-        remaining=max(0,VOICE_MAX_SESSION_ADMISSIONS-len(rows))
+        remaining=max(0,self.session_cap-len(rows))
         return {"recorded_voice_enabled":bool(self.adapter),"recorded_voice_available":bool(self.adapter) and remaining>0 and self.chat.model_available(d,sid,VOICE_RESERVE_MICRO_USD),"recorded_voice_remaining":remaining,"recorded_voice_receipts":[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]}
     def transcribe(self,sid,request_id,audio):
         from judge_muse import CAP,MAX_ADMISSIONS
@@ -31,7 +32,7 @@ class VoiceLedger:
             if not self.adapter:raise ChatRejected("Recorded voice unavailable. Use dictation or type.",503)
             if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
             own=d.execute("SELECT state FROM judge_voice_admissions WHERE session=?",(sid,)).fetchall()
-            if len(own)>=VOICE_MAX_SESSION_ADMISSIONS:raise ChatRejected("Recording allowance reached.",429)
+            if len(own)>=self.session_cap:raise ChatRejected("Recording allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One recording at a time.",409)
             self.chat.require_admission(d,sid,VOICE_RESERVE_MICRO_USD)
             d.execute("INSERT INTO judge_voice_admissions(session,request_id,fingerprint,frames,state,reserve,created) VALUES(?,?,?,?,'pending',?,?)",(sid,request_id,fingerprint,frames,VOICE_RESERVE_MICRO_USD,int(time.time())))

@@ -61,6 +61,29 @@ export class RecordedVoiceError extends Error{
 }
 function captureError(e){return new RecordedVoiceError(e?.name==="NotAllowedError"||e?.name==="SecurityError"?"permission":e?.name==="NotFoundError"||e?.name==="NotReadableError"?"device":"unavailable");}
 function stopTracks(stream){try{for(const track of stream?.getTracks?.()||[])try{track.stop()}catch{}}catch{}}
+// Prefer the modern Safari/Chromium audio rendering thread. Legacy
+// ScriptProcessor remains a bounded fallback where AudioWorklet is unavailable.
+export async function connectMicGraph(record,onFrame,isCurrent=()=>true,NodeClass=globalThis.AudioWorkletNode){
+ const context=record.context;
+ if(context.audioWorklet?.addModule&&typeof NodeClass==="function"){
+  try{
+   await context.audioWorklet.addModule("/judge-mic-worklet.js");
+   if(!isCurrent())return false;
+   record.processor=new NodeClass(context,"phantom-mic-capture",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:"explicit"});
+   record.processor.port.onmessage=e=>{if(isCurrent())onFrame(e.data)};
+   record.captureMode="audio-worklet";
+  }catch{try{record.processor?.disconnect()}catch{}record.processor=null}
+ }
+ if(!isCurrent())return false;
+ if(!record.processor){record.processor=context.createScriptProcessor(4096,1,1);record.processor.onaudioprocess=e=>{if(isCurrent())onFrame(e.inputBuffer.getChannelData(0))};record.captureMode="script-processor"}
+ record.source=context.createMediaStreamSource(record.stream);record.sink=context.createGain();record.sink.gain.value=0;
+ record.source.connect(record.processor);record.processor.connect(record.sink);record.sink.connect(context.destination);return true
+}
+export function disconnectMicGraph(record){
+ if(!record)return;
+ if(record.processor){record.processor.onaudioprocess=null;if(record.processor.port){record.processor.port.onmessage=null;try{record.processor.port.close()}catch{}}}
+ for(const node of [record.source,record.processor,record.sink])try{node?.disconnect()}catch{}
+}
 function silenceContext(context){try{if(context&&context.state!=="closed"){const closed=context.close();return Promise.resolve(closed).catch(()=>{})}}catch{}return Promise.resolve();}
 /** status observer: {state:'idle'|'requesting'|'recording'|'ready'|'error',...}
  * start() must be invoked directly by a user gesture; no event is synthesized.
@@ -81,8 +104,7 @@ export function createRecordedVoice({
  const clearTimer=()=>{if(timer!==null){clearTimeout(timer);timer=null}};
  function teardown(record){
   if(!record)return Promise.resolve();
-  if(record.processor)record.processor.onaudioprocess=null;
-  for(const node of [record.source,record.processor,record.sink])try{node?.disconnect()}catch{}
+  disconnectMicGraph(record);
   stopTracks(record.stream);return silenceContext(record.context);
  }
  function finish(reason="stopped"){
@@ -113,24 +135,22 @@ export function createRecordedVoice({
    const resume=Promise.resolve(record.context.resume());
    // Immediately register a rejection handler even if permission takes a while.
    const resumed=resume.then(()=>true,()=>false);
-   const stream=await mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
+   const stream=await mediaDevices.getUserMedia({audio:{channelCount:{ideal:1},echoCancellation:{ideal:true},noiseSuppression:{ideal:true}},video:false});
    if(id!==sequence||active!==record){stopTracks(stream);return}
    record.stream=stream;
-   if(!(await resumed)||id!==sequence||active!==record){if(id!==sequence||active!==record){stopTracks(stream);return}throw new RecordedVoiceError("unavailable")}
+   let running=record.context.state==="running"||await Promise.race([resumed,new Promise(resolve=>setTimeout(()=>resolve(false),5000))]);
+   if(!running&&id===sequence&&active===record)try{running=await Promise.race([Promise.resolve(record.context.resume()).then(()=>record.context.state==="running",()=>false),new Promise(resolve=>setTimeout(()=>resolve(false),5000))])}catch{}
+   if(!running||id!==sequence||active!==record){if(id!==sequence||active!==record){stopTracks(stream);return}throw new RecordedVoiceError("unavailable")}
    record.capture=createPcm16Capture(record.context.sampleRate,limit);
-   record.source=record.context.createMediaStreamSource(stream);
-   // WebAudio ScriptProcessor is supported on iOS Safari; a muted output keeps
-   // the callback active without ever playing back the microphone.
-   record.processor=record.context.createScriptProcessor(4096,1,1);
-   record.sink=record.context.createGain();record.sink.gain.value=0;
-   record.processor.onaudioprocess=event=>{
-    if(id!==sequence||active!==record||state!=="recording")return;
-    try{const reached=record.capture.write(event.inputBuffer.getChannelData(0));if(reached)finish("limit")}
+   const current=()=>id===sequence&&active===record;
+   for(const track of stream.getAudioTracks?.()||stream.getTracks())track.addEventListener?.("ended",()=>{if(current()){void cancel();emit("error",{code:"interrupted",message:messages.interrupted})}},{once:true});
+   if(!await connectMicGraph(record,samples=>{
+    if(!current()||state!=="recording")return;
+    try{const reached=record.capture.write(samples);if(reached)finish("limit")}
     catch{void cancel();emit("error",{code:"interrupted",message:messages.interrupted})}
-   };
-   record.source.connect(record.processor);record.processor.connect(record.sink);record.sink.connect(record.context.destination);
+   },current))return;
    emit("recording");
-   timer=setTimeout(()=>{if(id===sequence&&active===record)finish("limit")},Math.ceil(maxSeconds*1000));
+   timer=setTimeout(()=>{if(id===sequence&&active===record){if(!record.capture?.sampleCount){void cancel();emit("error",{code:"interrupted",message:"Microphone opened but no audio arrived. Open directly in Safari or try typing."})}else finish("limit")}},Math.ceil(maxSeconds*1000));
   }catch(error){
    if(id!==sequence||active!==record){void teardown(record);return}
    active=null;const failed=++sequence;clearTimer();record.capture?.clear();await teardown(record);

@@ -17,6 +17,14 @@ def topic_text(value):
         raise InvalidTopic("Do not include URLs or credentials.")
     return value.strip()
 
+def clean_proposed_topic(value):
+    # Remove only obvious request/deliverable boilerplate from a model proposal;
+    # never silently remove a substantive user constraint, or widen a query.
+    value=topic_text(value)
+    value=re.sub(r"(?i)^\s*(?:(?:find|identify|review|summarize|collect)\s+)?(?:(?:recent|relevant|current|published)\s+)?(?:(?:peer-reviewed|scholarly|academic|scientific)\s+)?(?:literature|studies|research papers|research|articles|papers|evidence)\s+(?:about|on|concerning|regarding)\s+","",value,count=1)
+    value=re.sub(r"(?i)[, ]+with\s+(?:a\s+)?(?:research\s+brief|report|literature review|summary)\s+(?:and|with)\s+(?:sources|references|citations)\s*\.?$","",value,count=1)
+    return topic_text(value.strip(" ,."))
+
 def markdown(value,limit):
     # Retrieved text is data. Avoid active Markdown links, images and HTML.
     if not isinstance(value,str):raise InvalidTopic("Invalid source field")
@@ -54,4 +62,6 @@ def source_register(topic,evidence):
         # No abstracts/full-text passages in the exported source register.
         lines.append(f"- [S{i}] {title} — {authors} ({year}). {r['provider']}, bibliographic metadata; <{url}>")
     content="# Research source register\n\nTopic: "+markdown(topic,400)+"\n\n"+"\n".join(lines)+"\n\nBibliographic discovery, not a full-text review or experimental result. These are retrieved leads, not independently confirmed claims."
+    relevance=evidence.get("relevance")
+    if isinstance(relevance,dict):content+="\n\nRelevance screening: "+str(relevance["retained"])+" retained of "+str(relevance["candidates"])+" unique indexed candidates. "+str(relevance["excluded"])+" excluded for insufficient concept overlap. Lexical screening is not a study-quality assessment."
     return {"title":"Live source register","topic":topic,"content":content,"sha256":hashlib.sha256(content.encode()).hexdigest(),"coverage":valid_coverage,"count":len(lines),"observed":observed}

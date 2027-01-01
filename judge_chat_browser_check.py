@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
 from judge_muse import validate_response
 from test_judge_muse import raw
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def model(messages):
@@ -19,8 +21,8 @@ with tempfile.TemporaryDirectory() as tmp:
    requests=[];errors=[];page.on("request",lambda r:requests.append((r.url,r.post_data)));page.on("pageerror",lambda e:errors.append(str(e)))
    page.add_init_script("""window.confirm=()=>true;window.SpeechRecognition=class{start(){window.fixtureSpeech=this}stop(){this.onend?.()}abort(){this.onend?.()}emit(text){this.onresult?.({results:[Object.assign([{transcript:text}],{isFinal:true})]})}}""")
    page.goto("http://127.0.0.1:"+str(srv.server_port));expect(page.locator("#provider-status")).to_have_text("Phantom ready")
-   page.locator("#voice").click();page.evaluate("""window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit("How should I organize my work today?");window.fixtureSpeech.onspeechend()""")
-   page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value("How should I organize my work today?")
+   open_voice_options(page);page.locator("#voice").click();page.evaluate("""window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit("How should I organize my work today?");window.fixtureSpeech.onspeechend()""")
+   open_voice_options(page);page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value("How should I organize my work today?")
    expect(page.locator("#consent").locator("..")).to_be_hidden();expect(page.locator("#run")).to_be_enabled()
    assert not [u for u,_ in requests if u.endswith("/api/chat") or u.endswith("/api/session")]
    page.locator("#run").click()

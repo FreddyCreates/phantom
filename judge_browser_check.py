@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server,PREPARED
 from test_phantom import evidence
 from project_artifact import canonical
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def model(mode,messages,memory,source):
@@ -35,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
    with page.expect_download() as dl:page.locator("#download").click()
    assert dl.value.suggested_filename=="prepared-project.zip"
    if w==390:page.locator("#mobile-chat").click()
-   page.locator("#voice").click()
+   open_voice_options(page);page.locator("#voice").click()
    page.evaluate("""window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit([["Find sources",false]]);window.fixtureSpeech.emit([["Find sources on",true]]);window.fixtureSpeech.onspeechend()""")
    page.wait_for_timeout(1600);expect(page.locator("#voice")).to_have_text("■ Finish voice")
    assert admissions==[] and page.locator("#run").is_disabled()
@@ -51,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#consent").check();page.locator("#run").click()
    page.get_by_text("Open research ↗",exact=True).wait_for(timeout=12000)
    page.get_by_role("button",name="Read this response aloud",exact=True).first.click();assert page.evaluate("window.voiceFixtureCounts.played")==1
-   cancels=page.evaluate("window.voiceFixtureCounts.cancel");page.locator("#voice").click()
+   cancels=page.evaluate("window.voiceFixtureCounts.cancel");open_voice_options(page);page.locator("#voice").click()
    assert page.evaluate("window.voiceFixtureCounts.cancel")==cancels+1
    page.evaluate("""window.fixtureSpeech.emit([["private unsent",false]])""")
    page.locator("#clear").click();expect(page.locator("#voice-draft")).to_have_value("")

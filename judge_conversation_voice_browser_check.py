@@ -7,6 +7,8 @@ from judge_muse_voice import validate_response as validate_voice,clip_frames
 from test_judge_muse_voice import payload
 from judge_muse import validate_response
 from test_judge_muse import raw
+def open_voice_options(page):
+ if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[];chats=[];release=threading.Event()
  def voice(audio,*,reserved_micro_usd):
@@ -35,8 +37,8 @@ with tempfile.TemporaryDirectory() as tmp:
    page.goto("http://127.0.0.1:"+str(srv.server_port));expect(page.locator("#record")).to_be_enabled()
    assert not page.locator("#spoken-replies").is_checked()
    def record():
-    page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Recording locally")
-    page.evaluate("window.emitAudio()");page.locator("#record").click();expect(page.locator("#clip-preview")).to_be_visible()
+    open_voice_options(page);page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Recording locally")
+    page.evaluate("window.emitAudio()");open_voice_options(page);page.locator("#record").click();expect(page.locator("#clip-preview")).to_be_visible()
     assert page.locator("#clip-preview").get_attribute("src").startswith("blob:")
     expect(page.locator("#transcribe")).to_be_disabled()
     page.locator("#record-consent").check();page.locator("#transcribe").click()
@@ -48,8 +50,8 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#record-cancel").click();expect(page.locator("#voice-status")).to_contain_text("Stopped waiting");assert page.locator("#clip-preview").get_attribute("src") is None
    release.set();page.wait_for_timeout(500);expect(page.locator("#voice-draft")).to_have_value("")
    assert not [u for u in requests if u.endswith("/api/chat") or u.endswith("/api/run")]
-   page.locator("#spoken-replies").check();record()
-   expect(page.locator("#voice-draft")).to_have_value("Help me organize tomorrow.",timeout=12000);expect(page.locator("#run")).to_be_disabled()
+   open_voice_options(page);page.locator("#spoken-replies").check();record()
+   expect(page.locator("#voice-draft")).to_have_value("Help me organize tomorrow.",timeout=12000);expect(page.locator("#run")).to_be_enabled();assert not [u for u in requests if u.endswith("/api/chat")]
    page.locator("#voice-draft").fill("Help me organize tomorrow, please.");page.locator("#run").click()
    expect(page.get_by_text("Start with a clear priority.",exact=True)).to_be_visible(timeout=12000)
    assert page.evaluate("window.fixture.spoken")==["Start with a clear priority."]

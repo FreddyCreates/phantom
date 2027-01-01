@@ -93,3 +93,22 @@ class VoiceLedgerTests(unittest.TestCase):
    self.assertEqual(req("/api/state",sid=self.b)[1]["recorded_voice_receipts"],[])
   finally:srv.shutdown();srv.server_close()
 if __name__=="__main__":unittest.main()
+
+class ExpandedVoiceTests(unittest.TestCase):
+ def test_opt_in_does_not_change_global_cost_or_admissions(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   def voice(audio,*,reserved_micro_usd):
+    n=clip_frames(audio);return validate_voice(payload(transcript="Fixture",audioDurationMs=(n*1000+15999)//16000),n)
+   path=Path(tmp)/'db';demo=Demo(path,chat_model=lambda m:validate_response(raw()),voice_model=voice,voice_session_cap=8);sid=demo.session()
+   self.assertEqual(demo.state(sid)['recorded_voice_remaining'],8)
+   for j in range(8):demo.voice.transcribe(sid,format(j,'032x'),wav())
+   with self.assertRaises(ChatRejected):demo.voice.transcribe(sid,'f'*32,wav())
+   with demo.db() as d:self.assertEqual(demo.chat.count(d),(8,16000))
+   other=demo.session()
+   with patch('judge_muse.MAX_ADMISSIONS',8):
+    with self.assertRaises(ChatRejected):demo.voice.transcribe(other,'a'*32,wav())
+   with patch('judge_muse.CAP',17999):
+    with self.assertRaises(ChatRejected):demo.voice.transcribe(other,'b'*32,wav())
+   restored=Demo(path,chat_model=lambda m:validate_response(raw()),voice_model=voice)
+   self.assertEqual(restored.state(sid)['recorded_voice_remaining'],0)
+   self.assertEqual(restored.state(other)['recorded_voice_remaining'],2)
