@@ -1,0 +1,12 @@
+# Final integrated product candidate
+
+Parent product source SHA-256 8ebe6c95e12822cd990ec668d54b8b75ee83fe376795fcf7a07f881fa6872f29.
+Merged exact public web patch SHA-256 34448019b35fa704af1c143ca9148ebf9d4a12af951821e3a4e04dc8e84a6071
+and research report patch SHA-256 3d641731e700b8309b86d83a710f1512b01670c1d33fcbf73ad6890f3045f862
+from the same original voice-gesture ancestor. Product identity, animated character, existing account/guest quotas, exact provider provenance, site build and voice gates are preserved.
+
+The ordinary chat Send is the user's explicit text-only approval, with clear provider/privacy disclosure and optional history. A clear typed Research topic, described static website or exact supported public-page request opens the relevant bounded workflow. One deliberate Send submits the exact selected task, not a redundant checkbox. Public-page matching is only an exact fixed existing catalog URL, translated to its source ID. Unsupported websites remain local with a clear explanation; they do not trigger a model, network request or alternate provider. No shell, arbitrary Internet URL, browser automation, credentials, financial actions, or remote account access are added. Existing manual Clip and voice chat remain distinct; work requests from consented hands-free speech are held as editable drafts rather than silently run. Explicit local commands remain review-and-Apply. Fixed legacy demonstration actions retain their review.
+
+The browser's restricted public-page capability remains disabled by default until the operator obtains actual successful live-content certification; previous real approved sites returned challenge/blocked statuses. The tested capture is synthetic content rendered by actual local Chromium, not a substitute for live content. Research obtains public scholarly records through the original approved retrieval engine and produces a deterministic evidence brief, raw source register, and exact persisted report Markdown/PDF (where supported), with clear metadata/abstract coverage and digest receipts. No fabricated scientific claims. Tests inject explicitly synthetic records; earlier real source evidence was independently transformed offline by the report author.
+
+The merged source is verified locally only. No model calls, new billing, live deployment, public repository write, or external network actions were performed by this integration.

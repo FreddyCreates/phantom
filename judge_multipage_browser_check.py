@@ -33,13 +33,13 @@ with tempfile.TemporaryDirectory() as t:
   for w,h in ((390,844),(1280,900)):
    page=browser.new_page(viewport={"width":w,"height":h});errors=[];requests=[]
    page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append((r.url,r.method,r.post_data)))
-   page.goto(base);expect(page.locator("#provider-status")).to_have_text("Muse Spark configured")
+   page.goto(base);expect(page.locator("#provider-status")).to_have_text("Phantom ready")
    page.locator("#voice-draft").fill(BRIEF);page.locator("#review-draft").click()
-   expect(page.locator("#site-mode")).to_have_value("multipage");expect(page.locator("#run")).to_be_disabled()
-   page.locator("#consent").check();page.locator("#site-mode").select_option("single");expect(page.locator("#run")).to_be_disabled()
-   page.locator("#site-mode").select_option("multipage");expect(page.locator("#run")).to_be_disabled()
+   expect(page.locator("#site-mode")).to_have_value("multipage");expect(page.locator("#run")).to_be_enabled()
+   page.locator("#site-mode").select_option("single");expect(page.locator("#run")).to_be_enabled()
+   page.locator("#site-mode").select_option("multipage");expect(page.locator("#run")).to_be_enabled()
    assert not [x for x in requests if x[1]!="GET"]
-   page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#run").click()
    page.get_by_text("Open project ↗",exact=True).wait_for(timeout=15000);page.get_by_text("Open project ↗",exact=True).click()
    expect(page.locator("#site-page")).to_be_visible();assert page.locator("#site-page option").count()==3
    page.frame_locator("#frame").get_by_role("heading",name="Ride with confidence").wait_for()

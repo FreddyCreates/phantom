@@ -9,6 +9,10 @@ class Persona(unittest.TestCase):
   for text in ("You are Phantom","personal work agent","Muse Spark 1.3","reviewed controls","text turn cannot invoke them","Never invent sources","never silently act or spend","ask only the smallest clarification","supplied"):
    self.assertIn(text,DEVELOPER)
   self.assertLessEqual(len(DEVELOPER.encode()),1400)
+  self.assertIn("Speak as Phantom, not as a model brand",DEVELOPER)
+  self.assertIn("skip internal labels or capability lists",DEVELOPER)
+  for ordinary in ("Hello what is this platform ?", "Explain compound interest", "Write a polite note to my colleague", "What did we discuss before?", "Can you find public research on soil moisture?"):
+   msgs=messages_for(ordinary);self.assertEqual(msgs[-1],{"role":"user","content":ordinary});self.assertEqual(msgs[0]["content"],DEVELOPER)
   self.assertNotEqual(DEVELOPER,BUILD_DEVELOPER);self.assertNotEqual(DEVELOPER,DESCRIBED_DEVELOPER)
  def test_existing_prompt_history_budget_and_receipt_bound(self):
   m=messages_for("Who are you?",[("x"*(MAX_INPUT_BYTES-100),"a"),("latest","answer")])

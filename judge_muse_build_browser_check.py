@@ -19,12 +19,12 @@ with tempfile.TemporaryDirectory() as tmp:
    page=browser.new_page(viewport={"width":w,"height":h})
    errors=[];requests=[];page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append((r.url,r.post_data)))
    page.goto("http://127.0.0.1:"+str(srv.server_port))
-   expect(page.locator("#provider-status")).to_have_text("Muse Spark configured");expect(page.locator("#build-subtitle")).to_have_text("Describe a static app")
+   expect(page.locator("#provider-status")).to_have_text("Phantom ready");expect(page.locator("#build-subtitle")).to_have_text("Describe a static app")
    page.locator("#header-workspace").click() if w==390 else None;page.locator("#workspace-home").click();page.locator("#sample").click();page.locator("#fixed-example").click();expect(page.locator("#run")).to_be_disabled()
    assert not [u for u,b in requests if u.endswith("/api/run")]
    page.locator("#consent").check();page.locator("#run").click()
    page.get_by_text("Open project ↗",exact=True).wait_for(timeout=12000);page.get_by_text("Open project ↗",exact=True).click()
-   expect(page.locator("#label")).to_have_text("Model-built · Muse Spark 1.3")
+   expect(page.locator("#label")).to_have_text("Model-built · Project files ready")
    page.frame_locator("#frame").get_by_text("Focus on what matters.").wait_for()
    assert page.locator("#frame").get_attribute("sandbox")=="";assert page.frame_locator("#frame").locator("script").count()==0
    page.locator("#receipts").click();assert "2521" in page.locator("#receipt").inner_text();assert "muse-spark-1.3" in page.locator("#receipt").inner_text()
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
    with zipfile.ZipFile(dl.value.path()) as z:assert z.read("index.html").decode()==PREPARED["files"]["index.html"]
    page.locator("#provider-status").evaluate("(e)=>e.textContent='Fixture demo'");page.screenshot(path=f"/tmp/phantom-muse-build-fixture-{w}.png")
    if w==390:page.locator("#mobile-chat").click()
-   page.locator("#voice-draft").fill("What should I do next?");page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#voice-draft").fill("What should I do next?");page.locator("#run").click()
    expect(page.get_by_text("A helpful text reply.",exact=True)).to_be_visible(timeout=12000)
    page.reload();page.get_by_text("Open project ↗",exact=True).wait_for(timeout=12000)
    expect(page.get_by_text("A helpful text reply.",exact=True)).to_be_visible()

@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert not [u for u in requests if u.endswith("/api/chat") or u.endswith("/api/run")]
    page.locator("#spoken-replies").check();record()
    expect(page.locator("#voice-draft")).to_have_value("Help me organize tomorrow.",timeout=12000);expect(page.locator("#run")).to_be_disabled()
-   page.locator("#voice-draft").fill("Help me organize tomorrow, please.");page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#voice-draft").fill("Help me organize tomorrow, please.");page.locator("#run").click()
    expect(page.get_by_text("Start with a clear priority.",exact=True)).to_be_visible(timeout=12000)
    assert page.evaluate("window.fixture.spoken")==["Start with a clear priority."]
    expect(page.locator("#stop-spoken-reply")).to_be_visible();page.locator("#stop-spoken-reply").click();expect(page.locator("#spoken-status")).to_contain_text("Playback stopped")

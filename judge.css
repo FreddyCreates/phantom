@@ -133,3 +133,20 @@ body:is([data-phantom-activity=thinking],[data-phantom-activity=research],[data-
 body:is([data-phantom-activity=thinking],[data-phantom-activity=research],[data-phantom-activity=build],[data-phantom-activity=browser]) #messages .message.agent:last-child .agent-author img{animation:presence-focus 1.75s ease-in-out infinite;filter:drop-shadow(0 0 6px #86d9bc80)}
 body[data-phantom-activity=speaking] #messages .message.agent:last-child .agent-author img{animation:presence-breathe .95s ease-in-out infinite;filter:drop-shadow(0 0 7px #b0fbd8aa)}
 @media(prefers-reduced-motion:reduce){#messages .message.agent .agent-author img{animation:none!important}}
+/* Voice chat is primary; Clip and Dictate are explicit lower-friction fallbacks. */
+.composer-actions .handsfree-toggle{background:#a9d9c1;border-color:#a9d9c1;color:#12271c;font-weight:670;white-space:nowrap}.composer-actions .handsfree-toggle[aria-pressed=true]{background:#c1f4dc;box-shadow:0 0 8px #80cda766}.composer-actions .handsfree-toggle:disabled{opacity:.42;box-shadow:none}
+.composer-actions #record,.composer-actions #voice{background:transparent;color:#c9ccc9;border-color:#333934}.handsfree-level{height:9px;width:32px;flex:none;border-radius:6px;border:1px solid #46574d;background:linear-gradient(to right,#a7e0bd calc(var(--mic-level,0)*100%),#202a24 0%)}
+#handsfree-bar:not([data-phase=listening]) .handsfree-level{display:none}.voice-choice-row{align-items:center!important;flex-wrap:wrap}.voice-choice-row select{min-width:0;max-width:100%;flex:1;background:#171d1a;color:#dbe9df;border:1px solid #455148;border-radius:7px;padding:5px}
+#device-voice-status{font-size:11px;color:#a9b9ad}#device-voice-preview{font-size:11px;padding:5px 8px}.chat-header-tools #clear-chat-view{font-size:18px}.chat-header-tools #restore-chat-view{white-space:nowrap}
+@media(max-width:850px){.composer-actions{gap:4px;flex-wrap:wrap}.composer-actions #voice-status{display:block;order:5;flex:1 1 100%;font-size:10px;text-align:start}.composer-actions .handsfree-toggle{font-size:12px}.composer-actions #record,.composer-actions #voice{font-size:11px;padding:7px 8px}.chat-header-tools #clear-chat-view{width:28px}}
+
+.voiceUnavailable{font-size:10px;color:#b6bfb8;padding:4px 0;line-height:1.35}
+/* Provider provenance is available in the technical receipt, not the chat body. */
+.response-details{display:inline-block;max-width:100%;font-size:11px;color:#84988c;margin:5px 7px 0 0;vertical-align:middle}.response-details summary{cursor:pointer;color:#a8baa9;list-style:revert}.response-details .model-receipt{display:block;overflow-wrap:anywhere;padding:4px 0}.response-details[open]{color:#b5c5b9}
+
+#review[data-direct-chat=true] details summary{display:none}#review[data-direct-chat=true] #scope{font-size:10px;line-height:1.35;margin:0;color:#a6b5ac}
+/* Keep five capability entries readable without crowding the welcome view. */
+@media(min-width:851px){.suggestions{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.suggestions .action{min-width:0;padding:12px}.suggestions .action strong,.suggestions .action small{overflow-wrap:anywhere}}
+@media(max-width:850px){.suggestions .action{min-height:65px}}
+
+.research-downloads{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:0 0 9px}.research-downloads a{display:inline-flex;align-items:center;min-height:35px;padding:6px 10px;border:1px solid #424a45;border-radius:9px;font-size:12px;font-weight:600;color:#c9ecdb;background:#202924}.research-downloads span{font-size:11px;color:#a7b0a9}.research-downloads a:focus-visible{outline:2px solid #b8edcf;outline-offset:2px}

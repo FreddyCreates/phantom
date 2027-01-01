@@ -18,18 +18,18 @@ with tempfile.TemporaryDirectory() as tmp:
    page=browser.new_page(viewport={"width":w,"height":h})
    requests=[];errors=[];page.on("request",lambda r:requests.append((r.url,r.post_data)));page.on("pageerror",lambda e:errors.append(str(e)))
    page.add_init_script("""window.confirm=()=>true;window.SpeechRecognition=class{start(){window.fixtureSpeech=this}stop(){this.onend?.()}abort(){this.onend?.()}emit(text){this.onresult?.({results:[Object.assign([{transcript:text}],{isFinal:true})]})}}""")
-   page.goto("http://127.0.0.1:"+str(srv.server_port));expect(page.locator("#provider-status")).to_have_text("Muse Spark configured")
+   page.goto("http://127.0.0.1:"+str(srv.server_port));expect(page.locator("#provider-status")).to_have_text("Phantom ready")
    page.locator("#voice").click();page.evaluate("""window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit("How should I organize my work today?");window.fixtureSpeech.onspeechend()""")
    page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value("How should I organize my work today?")
-   expect(page.locator("#consent-text")).to_have_text("Send text to Muse");expect(page.locator("#run")).to_be_disabled()
+   expect(page.locator("#consent").locator("..")).to_be_hidden();expect(page.locator("#run")).to_be_enabled()
    assert not [u for u,_ in requests if u.endswith("/api/chat") or u.endswith("/api/session")]
-   page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#run").click()
    expect(page.get_by_text("I can help organize your work. Start by listing the three outcomes you want today.",exact=True)).to_be_visible(timeout=12000)
-   expect(page.get_by_text("muse-spark-1.3 · 718 tokens",exact=True)).to_be_visible()
+   expect(page.locator(".model-receipt")).to_have_text("Meta Model API · muse-spark-1.3 · 718 tokens");expect(page.locator(".model-receipt")).not_to_be_visible();page.locator(".response-details summary").click();expect(page.locator(".model-receipt")).to_be_visible();page.locator(".response-details summary").click()
    assert len(calls[-1])==2
    # Follow-up history only after explicit opt-in of same anonymous session.
    page.locator("#voice-draft").fill("What about tomorrow?")
-   expect(page.locator("#include-history")).to_be_visible();expect(page.locator("#include-history")).not_to_be_checked();page.locator("#include-history").check();page.locator("#consent").check();page.locator("#run").click()
+   expect(page.locator("#include-history")).to_be_visible();expect(page.locator("#include-history")).not_to_be_checked();page.locator("#include-history").check();page.locator("#run").click()
    expect(page.get_by_text("What about tomorrow?",exact=True)).to_be_visible(timeout=12000)
    expect(page.locator(".model-receipt")).to_have_count(2,timeout=12000)
    assert len(calls[-1])==4 and calls[-1][1]["content"]=="How should I organize my work today?"

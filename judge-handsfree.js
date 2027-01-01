@@ -3,15 +3,16 @@
  * automatic task routes, history persistence, retry, or remote speech fallback. */
 "use strict";
 (function(root){
- const LIMITS=Object.freeze({sessionMs:90000,idleMs:12000,utteranceMs:19000,silenceMs:1450,minSpeechMs:300,reviewMs:3000,maxClips:2,rms:.018});
+ const LIMITS=Object.freeze({sessionMs:90000,idleMs:20000,utteranceMs:19000,silenceMs:1450,minSpeechMs:250,reviewMs:3000,maxClips:2,rms:.018});
  const bytes=text=>new TextEncoder().encode(text).length;
  function createHandsfree({pcm,mediaDevices=root.navigator?.mediaDevices,AudioContext=root.AudioContext||root.webkitAudioContext,
    transcribe,sendChat,newId,refresh,canListen,canChat,holdDraft,showDraft,clearDraft,draftMatches,speak,stopSpeech,
-   onState=()=>{},clock=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout,activation=()=>root.navigator?.userActivation?.isActive!==false}={}){
-  let epoch=0,op=null,phase="idle",record=null,remaining=0,pending=null,wholeTimer=null,phaseTimer=null,started=0,spoken=false,history=false;
+   onState=()=>{},onLevel=()=>{},clock=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout,activation=()=>root.navigator?.userActivation?.isActive!==false}={}){
+  let epoch=0,op=null,phase="idle",record=null,remaining=0,pending=null,wholeTimer=null,phaseTimer=null,started=0,frameTimer=null,spoken=false,history=false;
   const active=()=>op!==null;
   function emit(next,detail=""){phase=next;onState({phase,detail,remaining,active:active()});}
   function clearPhase(){if(phaseTimer!==null)clearTimer(phaseTimer);phaseTimer=null}
+  function clearFrame(){if(frameTimer!==null)clearTimer(frameTimer);frameTimer=null;onLevel(0)}
   function clearWhole(){if(wholeTimer!==null)clearTimer(wholeTimer);wholeTimer=null}
   const valid=(id)=>active()&&id===epoch&&!op.signal.aborted&&clock()-started<LIMITS.sessionMs;
   function mute(r=record){if(!r)return;try{for(const track of r.stream?.getAudioTracks?.()||[])track.enabled=false}catch{}}
@@ -21,16 +22,18 @@
    try{if(r.context?.state!=="closed")void Promise.resolve(r.context?.close()).catch(()=>{})}catch{}
   }
   function stop(reason="Conversation stopped."){
-   const previous=phase,old=record;record=null;epoch++;const was=op;op=null;if(was)was.abort();clearPhase();clearWhole();pending=null;remaining=0;history=false;spoken=false;teardown(old);
+   const previous=phase,old=record;record=null;epoch++;const was=op;op=null;if(was)was.abort();clearPhase();clearWhole();clearFrame();pending=null;remaining=0;history=false;spoken=false;teardown(old);
    emit("idle",reason);if(previous==="speaking"||previous==="interrupting")stopSpeech?.();return !!was;
   }
   function schedule(fn,ms){clearPhase();phaseTimer=setTimer(fn,ms)}
+  async function boundedResume(context,promise){let token;try{return await Promise.race([Promise.resolve(promise).then(()=>context.state==="running",()=>false),new Promise(resolve=>{token=setTimer(()=>resolve(false),5000)})])}finally{if(token!==undefined)clearTimer(token)}}
   function beginListen(id){
    if(!valid(id))return;if(remaining<=0||!canListen()||!canChat()){stop("Conversation allowance reached or unavailable. Continue typing.");return}
    const r=record;if(!r||r.context.state!=="running"){stop("Microphone paused by the device. Start again when ready.");return}
-   r.capture?.clear();r.capture=null;r.voiced=0;r.quiet=0;r.speech=false;
+   r.capture?.clear();r.capture=null;r.voiced=0;r.quiet=0;r.speech=false;r.received=false;clearFrame();
    try{const tracks=r.stream.getAudioTracks();if(tracks.length!==1||tracks[0].readyState==="ended")throw Error();tracks[0].enabled=true}catch{stop("Microphone unavailable. Start again when ready.");return}
-   emit("listening","Listening. Speak naturally; the microphone pauses during the reply.");
+   emit("listening","Listening for microphone audio…");
+   frameTimer=setTimer(()=>{if(valid(id)&&phase==="listening"&&!r.received)stop("Microphone opened but no audio frames arrived. Try Clip, Safari, or typing.")},4500);
    schedule(()=>{if(valid(id)&&phase==="listening")stop("No clear speech before the listening limit. Start again when ready.")},LIMITS.idleMs);
   }
   function frame(id,samples){
@@ -38,14 +41,15 @@
    const r=record,rate=r.context.sampleRate;
    if(!(samples instanceof Float32Array)||!samples.length||samples.length>rate||!Number.isFinite(rate)||rate<8000||rate>192000){stop("Unsupported microphone frame. No clip sent.");return}
    let sum=0;for(const x of samples){if(!Number.isFinite(x)){stop("Invalid microphone frame. No clip sent.");return}sum+=Math.min(1,x*x)}
-   const loud=Math.sqrt(sum/samples.length)>=LIMITS.rms,ms=samples.length*1000/rate;
+   const level=Math.sqrt(sum/samples.length);if(!r.received){r.received=true;if(frameTimer!==null)clearTimer(frameTimer);frameTimer=null;emit("listening","Listening. Speak naturally; the microphone pauses during the reply.")}onLevel(Math.min(1,level*8));
+   const loud=level>=LIMITS.rms,ms=samples.length*1000/rate;
    if(!r.capture){if(!loud)return;r.capture=pcm.createPcm16Capture(rate,Math.floor(LIMITS.utteranceMs*16));r.speech=true;emit("listening","Speech detected. Waiting through a short pause.");schedule(()=>{if(valid(id)&&phase==="listening")stop("Recording limit reached. Shorten the request or use text; no partial clip sent.")},LIMITS.utteranceMs)}
    if(loud){r.voiced+=ms;r.quiet=0}else r.quiet+=ms;
    if(r.capture.write(samples)){stop("Recording limit reached. Shorten the request or use text; no partial clip sent.");return}
    if(r.quiet>=LIMITS.silenceMs){if(r.voiced<LIMITS.minSpeechMs){stop("No clear speech detected. No clip sent.");return}void finish(id);}
   }
   async function finish(id){
-   if(!valid(id)||phase!=="listening"||!record?.capture)return;clearPhase();const r=record;mute(r);const samples=r.capture.finish();r.capture=null;
+   if(!valid(id)||phase!=="listening"||!record?.capture)return;clearPhase();clearFrame();const r=record;mute(r);const samples=r.capture.finish();r.capture=null;
    if(!samples?.length){stop("Empty recording. No clip sent.");return}
    let blob;try{blob=pcm.encodePcm16Wav(samples)}catch{stop("Invalid local recording. No clip sent.");return}finally{samples.fill(0)}
    emit("transcribing","Transcribing this consented clip. Microphone paused.");
@@ -98,18 +102,20 @@
    const r={context:null,stream:null,source:null,processor:null,sink:null,capture:null};record=r;emit("requesting","Waiting for microphone permission…");
    wholeTimer=setTimer(()=>{if(active()&&id===epoch)stop("Conversation reached its 90-second limit. Start again if needed.")},LIMITS.sessionMs);
    try{
-    r.context=new AudioContext();const resume=Promise.resolve(r.context.resume()).then(()=>true,()=>false);
-    const stream=await mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});r.stream=stream;mute(r);
+    r.context=new AudioContext();const resume=Promise.resolve(r.context.resume());resume.catch(()=>{});
+    const stream=await mediaDevices.getUserMedia({audio:{channelCount:{ideal:1},echoCancellation:{ideal:true},noiseSuppression:{ideal:true}},video:false});r.stream=stream;mute(r);
     if(!valid(id)){teardown(r);return false}
-    if(!(await resume)||!valid(id)){if(valid(id))stop("Microphone could not start.");else teardown(r);return false}
+    let resumed=r.context.state==="running"||await boundedResume(r.context,resume);if(!resumed&&valid(id)){try{resumed=await boundedResume(r.context,r.context.resume())}catch{}}
+    if(!valid(id)||!resumed||r.context.state!=="running"){if(valid(id))stop("Safari or the browser paused audio capture. Tap Voice again or use Clip.");else teardown(r);return false}
     const tracks=stream.getAudioTracks();if(tracks.length!==1)throw Error("Microphone unavailable");
     tracks[0].addEventListener?.("ended",()=>{if(valid(id))stop("Microphone ended. Start again when ready.")},{once:true});
     r.source=r.context.createMediaStreamSource(stream);r.processor=r.context.createScriptProcessor(4096,1,1);r.sink=r.context.createGain();r.sink.gain.value=0;
     r.processor.onaudioprocess=e=>{try{frame(id,e.inputBuffer.getChannelData(0))}catch{if(valid(id))stop("Microphone interrupted. No partial clip sent.")}};
     r.source.connect(r.processor);r.processor.connect(r.sink);r.sink.connect(r.context.destination);beginListen(id);return active();
-   }catch(e){if(valid(id))stop("Microphone permission or capture unavailable. Use typing or start again.");else teardown(r);return false}
+   }catch(e){if(valid(id))stop(e?.name==="NotAllowedError"||e?.name==="SecurityError"?"Microphone permission denied. Use Safari settings, open in Safari, or type.":e?.name==="NotFoundError"||e?.name==="NotReadableError"?"No usable microphone. Check device access or type.":"Microphone capture unavailable. Try Clip, Safari, or type.");else teardown(r);return false}
   }
-  return Object.freeze({start,stop,active,phase:()=>phase,observe,playbackStatus,interrupt});
+  function finishNow(){if(!active()||phase!=="listening"||!record?.capture||record.voiced<LIMITS.minSpeechMs)return false;void finish(epoch);return true}
+  return Object.freeze({start,stop,active,phase:()=>phase,observe,playbackStatus,interrupt,finishNow});
  }
  const api={createHandsfree,LIMITS};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.PhantomHandsfree=api;
 })(typeof window!=="undefined"?window:globalThis);

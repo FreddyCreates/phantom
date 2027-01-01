@@ -52,8 +52,8 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#handsfree-stop").click();expect(page.locator("#handsfree-bar")).to_have_attribute("data-phase","idle")
    expect(p).to_have_attribute("data-activity","idle",timeout=10000)
    page.reload();phase("idle")
-   page.locator("#voice-draft").fill("Please describe a moon.");page.locator("#consent").check();page.locator("#run").click();phase("complete");expect(p).to_have_attribute("data-activity","idle",timeout=6000)
-   page.locator("#voice-draft").fill("Fixture model interruption");page.locator("#consent").check();page.locator("#run").click();phase("error");expect(p).to_have_attribute("data-activity","idle",timeout=6000)
+   page.locator("#voice-draft").fill("Please describe a moon.");page.locator("#run").click();phase("complete");expect(p).to_have_attribute("data-activity","idle",timeout=6000)
+   page.locator("#voice-draft").fill("Fixture model interruption");page.locator("#run").click();phase("error");expect(p).to_have_attribute("data-activity","idle",timeout=6000)
    assert not errors,errors
    assert all(u.startswith(base+"/") for u in requests),requests
    video=page.video;page.close();ctx.close();video.save_as(f"/tmp/phantom-motion-{width}-fixture.webm") if capture else None;srv.shutdown();srv.server_close()

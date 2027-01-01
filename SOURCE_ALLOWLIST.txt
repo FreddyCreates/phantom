@@ -98,3 +98,16 @@ SESSION-CONTINUITY-REVIEW.md
 FINAL-COMBINED-REVIEW.md
 judge_avatar_motion_browser_check.py
 AVATAR-MOTION-REVIEW.md
+judge_voice_gesture_browser_check.py
+VOICE-GESTURE-REVIEW.md
+judge_product_language_browser_check.py
+PRODUCT-LANGUAGE-REVIEW.md
+judge_public_web.py
+test_judge_public_web.py
+judge_public_web_browser_check.py
+PUBLIC-WEB-REVIEW.md
+judge_research_report.py
+test_judge_research_report.py
+judge_research_report_browser_check.py
+RESEARCH-DELIVERABLE-REVIEW.md
+FINAL-PRODUCT-INTEGRATION.md

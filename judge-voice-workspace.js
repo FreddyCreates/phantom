@@ -9,6 +9,7 @@
      commands.set(phrase,Object.freeze({type,value}));
    }
  }
+ register("clear-view","chat","clear conversation|clear chat view|new conversation|clear the window");
  register("view","chat","open chat|show chat|show conversation|back to chat|go to chat");
  register("view","work","open workspace|show workspace|open work|show work|go to workspace");
  register("tab","preview","show preview|open preview|view preview");

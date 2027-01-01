@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page=browser.new_page(viewport={"width":w,"height":h});errors=[];requests=[]
    page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append(r.url))
    page.add_init_script("""window.confirm=()=>true;window.SpeechRecognition=class{start(){window.fixtureLang=this.lang;window.fixtureSpeech=this}stop(){this.onend?.()}abort(){this.onend?.()}}""")
-   page.goto(base);expect(page.locator("#provider-status")).to_have_text("Muse Spark configured")
+   page.goto(base);expect(page.locator("#provider-status")).to_have_text("Phantom ready")
    assert page.locator("#locale-picker option").count()==36
    def pick(locale):
     page.locator("#locale-picker").select_option(locale)
@@ -31,13 +31,13 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#voice").click();assert page.evaluate("window.fixtureLang")==initial
    page.locator("#voice").click()
    page.locator("#voice-draft").fill("Hola Phantom" if initial=="es-ES" else "مرحبا فانتوم")
-   page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#run").click()
    answer="Respuesta de prueba" if initial=="es-ES" else "إجابة تجريبية"
    page.get_by_text(answer,exact=True).wait_for(timeout=12000)
    page.locator("#provider-status").evaluate("(e)=>e.textContent='Fixture demo'")
    page.screenshot(path=f"/tmp/phantom-locale-{initial}-{w}.png")
    pick(second);expect(page.get_by_text(answer,exact=True)).to_be_visible()
-   page.locator("#voice-draft").fill("Tell me more");page.locator("#include-history").check();page.locator("#consent").check();page.locator("#run").click()
+   page.locator("#voice-draft").fill("Tell me more");page.locator("#include-history").check();page.locator("#run").click()
    other="Respuesta de prueba" if second=="es-ES" else "إجابة تجريبية";page.get_by_text(other,exact=True).wait_for(timeout=12000)
    page.reload();expect(page.locator("#locale-picker")).to_have_value(second);expect(page.get_by_text(answer,exact=True)).to_be_visible()
    expect(page.get_by_text(other,exact=True)).to_be_visible()

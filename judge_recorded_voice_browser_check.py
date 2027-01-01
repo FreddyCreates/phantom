@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
    window.emitAudio=()=>window.fixture.contexts.at(-1).processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(4410).fill(.125)}});
    """)
    page.goto("http://127.0.0.1:"+str(srv.server_port))
-   expect(page.locator("#record")).to_be_enabled(timeout=10000);expect(page.locator("#record")).to_have_text("◉ Voice");expect(page.locator("#voice")).to_have_text("Dictate")
+   expect(page.locator("#record")).to_be_enabled(timeout=10000);expect(page.locator("#record")).to_have_text("Clip");expect(page.locator("#voice")).to_have_text("Dictate")
    assert page.evaluate("window.fixture.requests")==0
    page.get_by_role("button",name="Start voice recording",exact=True).click();expect(page.locator("#record")).to_have_text("■ Stop")
    expect(page.locator("#voice-status")).to_contain_text("Recording locally")
