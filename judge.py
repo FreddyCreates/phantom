@@ -4,13 +4,15 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
-from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages
+from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages,RESERVE
 from judge_described_build import description,DESCRIBED_DEVELOPER
+from judge_site_ast import SITE_DEVELOPER,site_archive,site_manifest
 from judge_described_research import topic_text,source_register,InvalidTopic
 from project_artifact import InvalidProject
-from judge_muse_voice import MuseVoiceAdapter,MAX_AUDIO_BYTES
+from judge_muse_voice import MuseVoiceAdapter,MAX_AUDIO_BYTES,VOICE_RESERVE_MICRO_USD
 from judge_voice_ledger import VoiceLedger
 from project_artifact import validate_project, manifest, archive, canonical, make_preview
+from judge_admission import AdmissionRejected,GuestRequestWindow,admit_guest,cookie_sid,origin_authority,NEW_GUESTS_PER_WINDOW,GUEST_WINDOW_SECONDS
 
 def history_scope(sid):
     # Non-authorizing marker binding a reviewed choice to the current cookie.
@@ -30,9 +32,9 @@ class Rejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 
 class Demo:
-    def __init__(self,path,search=None,model=None,chat_model=None,voice_model=None):
+    def __init__(self,path,search=None,model=None,chat_model=None,voice_model=None,guest_clock=time.time):
         self.path=path;self.search=search or (lambda q:scholarly(q,fetch=lambda url:request_json(url,timeout=12)))
-        self.model=model;self.lock=threading.Lock()
+        self.model=model;self.lock=threading.Lock();self.guest_clock=guest_clock
         with self.db() as d:
             d.executescript("""CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));
@@ -40,6 +42,16 @@ class Demo:
             d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
         self.chat=ChatLedger(self.db,chat_model,self.lock)
         self.voice=VoiceLedger(self.db,voice_model,self.chat,self.lock)
+        # Append exact admission order for new work only. Do not invent or
+        # backfill order across historical tables that lacked a common clock.
+        with self.db() as d:
+            d.executescript("""CREATE TABLE IF NOT EXISTS judge_timeline(
+              seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, kind TEXT NOT NULL,
+              item TEXT NOT NULL, UNIQUE(session,kind,item), FOREIGN KEY(session) REFERENCES sessions(id));
+              CREATE TRIGGER IF NOT EXISTS judge_timeline_run AFTER INSERT ON runs BEGIN
+                INSERT INTO judge_timeline(session,kind,item) VALUES(NEW.session,'work',NEW.kind); END;
+              CREATE TRIGGER IF NOT EXISTS judge_timeline_chat AFTER INSERT ON judge_chat_turns WHEN NEW.kind='chat' BEGIN
+                INSERT INTO judge_timeline(session,kind,item) VALUES(NEW.session,'chat',NEW.request_id); END;""")
     @contextlib.contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=5); c.row_factory=sqlite3.Row
@@ -50,27 +62,66 @@ class Demo:
     def session(self):
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
-            if d.execute("SELECT count(*) FROM sessions").fetchone()[0]>=MAX_SESSIONS:raise Rejected("Demo session capacity reached.",429)
-            sid=secrets.token_hex(32); d.execute("INSERT INTO sessions VALUES(?,?)",(sid,int(time.time())))
+            now=int(self.guest_clock())
+            admit_guest(d,now,MAX_SESSIONS,NEW_GUESTS_PER_WINDOW,GUEST_WINDOW_SECONDS)
+            sid=secrets.token_hex(32); d.execute("INSERT INTO sessions VALUES(?,?)",(sid,now))
         return sid
     def exists(self,sid):
         if not re.fullmatch(r"[a-f0-9]{64}",sid or ""):return False
         with self.db() as d:return bool(d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone())
+    def lane_availability(self,d,sid,chat,voice):
+        # Observation only. Actual admission still checks the same limits in
+        # its existing immediate transaction, so racing readers cannot reserve.
+        out={}
+        for kind,limit in (("research",MAX_RESEARCH),("build",MAX_BUILD),("browser",MAX_BROWSER)):
+            own=d.execute("SELECT state FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone()
+            global_remaining=max(0,limit-d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0])
+            reason=None
+            if own:
+                reason={"complete":"This session already has completed work. Open it in Workspace.","pending":"This session already has queued work.","running":"This session already has work in progress.","interrupted":"This session's workload was interrupted. It is not replayed.","unavailable":"This session's workload did not complete. Its one attempt was consumed."}.get(own[0],"This session's workload slot is already used.")
+            elif not global_remaining:reason="This demo workload's global allowance has been used."
+            elif kind=="browser" and not notes_browser.available():reason="Offline browser runtime unavailable."
+            elif kind=="build":
+                if not (self.chat.model or self.model):reason="Model unavailable."
+                elif self.chat.model:
+                    denied=self.chat.admission_error(d,sid,RESERVE,require_session=bool(sid))
+                    if denied:reason=denied[0]
+                    elif not self.chat.build_available(d,sid):reason="This session's build allowance has been used."
+            out[kind]={"available":reason is None,"reason":reason,"session_remaining":0 if own else 1,"global_remaining":global_remaining}
+        for kind,enabled,remaining,reserve in (("chat",chat["chat_enabled"],chat["chat_remaining"],RESERVE),("voice",voice["recorded_voice_enabled"],voice["recorded_voice_remaining"],VOICE_RESERVE_MICRO_USD)):
+            reason=None
+            if not enabled:reason="Model unavailable." if kind=="chat" else "Recorded voice unavailable."
+            elif remaining<=0:reason="This session's allowance has been used."
+            else:
+                denied=self.chat.admission_error(d,sid,reserve,require_session=bool(sid))
+                if denied:reason=denied[0]
+            out[kind]={"available":reason is None,"reason":reason,"session_remaining":remaining}
+        if not sid:
+            try:admit_guest(d,int(self.guest_clock()),MAX_SESSIONS,NEW_GUESTS_PER_WINDOW,GUEST_WINDOW_SECONDS)
+            except AdmissionRejected as error:
+                for lane in out.values():
+                    if lane["available"]:lane.update(available=False,reason=str(error))
+        return out
     def state(self,sid):
         with self.db() as d:
+            d.execute("BEGIN")
             rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
             chat=self.chat.state(d,sid)
             voice=self.voice.state(d,sid)
+            lanes=self.lane_availability(d,sid,chat,voice)
+            build_available=lanes["build"]["available"]
+            timeline=[{"kind":r["kind"],"item":r["item"]} for r in d.execute("SELECT kind,item FROM judge_timeline WHERE session=? ORDER BY seq",(sid,))]
             research_row=d.execute("SELECT topic,mode FROM research_requests WHERE session=?",(sid,)).fetchone()
             build_row=d.execute("SELECT prompt,messages FROM judge_chat_turns WHERE session=? AND request_id=? AND kind='build'",(sid,BUILD_ID)).fetchone()
         runs={r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
-        return {"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":chat["chat_available"] if self.chat.model else bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"research_request":(dict(research_row) if research_row else {"topic":QUERY,"mode":"fixed"} if "research" in runs else None),"build_request":({"description":build_row["prompt"],"mode":"described" if described_messages(json.loads(build_row["messages"])) else "fixed"} if build_row else None),"runs":runs,"history_scope":history_scope(sid),**chat,**voice}
+        return {"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":build_available,"lanes":lanes,"timeline":timeline,"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"browser_enabled":notes_browser.available(),"query":QUERY,"research_request":(dict(research_row) if research_row else {"topic":QUERY,"mode":"fixed"} if "research" in runs else None),"build_request":({"description":build_row["prompt"],"mode":"multipage" if json.loads(build_row["messages"])[0]["content"]==SITE_DEVELOPER else "described" if described_messages(json.loads(build_row["messages"])) else "fixed"} if build_row else None),"runs":runs,"history_scope":history_scope(sid),**chat,**voice}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
         if not r:raise Rejected("Completed browser artifact unavailable.",404)
         return base64.b64decode(json.loads(r["result"])["jpeg"],validate=True)
-    def submit(self,sid,kind,brief=None):
+    def submit(self,sid,kind,brief=None,multipage=False):
+        if type(multipage) is not bool or multipage and (kind!="build" or brief is None):raise Rejected("Multipage build requires a reviewed description.")
         described=brief is not None
         if described:
             if kind=="research":
@@ -86,6 +137,7 @@ class Demo:
         if kind=="build" and not (self.chat.model or self.model):raise Rejected("Live model disabled. Inspect the explicitly prepared sample instead.",503)
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
+            if not d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone():raise Rejected("Begin a fresh demo session.",401)
             if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():
                 if kind=="research":
                     prior=d.execute("SELECT topic,mode FROM research_requests WHERE session=?",(sid,)).fetchone()
@@ -94,10 +146,11 @@ class Demo:
                 if kind=="build":
                     prior=d.execute("SELECT prompt,messages FROM judge_chat_turns WHERE session=? AND request_id=? AND kind='build'",(sid,BUILD_ID)).fetchone()
                     prior_described=bool(prior and described_messages(json.loads(prior["messages"])))
-                    if prior_described!=described or described and (not prior or prior["prompt"]!=brief):raise Rejected("This session already has a different build.",409)
+                    prior_multipage=bool(prior and json.loads(prior["messages"])[0]["content"]==SITE_DEVELOPER)
+                    if prior_multipage!=multipage or prior_described!=described or described and (not prior or prior["prompt"]!=brief):raise Rejected("This session already has a different build.",409)
                 return
             if d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]>=({"research":MAX_RESEARCH,"build":MAX_BUILD,"browser":MAX_BROWSER}[kind]):raise Rejected("Global demo request budget reached.",429)
-            if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid,brief if described else BUILD_PROMPT,described)
+            if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid,brief if described else BUILD_PROMPT,described,multipage)
             d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"))
             if kind=="research":d.execute("INSERT INTO research_requests VALUES(?,?,?)",(sid,brief if described else QUERY,"described" if described else "fixed"))
         threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
@@ -134,7 +187,14 @@ class Demo:
             except Exception:state="unavailable";result={"message":"Live service did not complete. No result fabricated; budget was consumed."}
             with self.db() as d:d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind=? AND state='running'",(state,canonical(result),sid,kind))
 
-def server(demo,port,bind="127.0.0.1",secure=False):
+def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_window=None):
+    # The proxy contract must be verified before public activation. No forwarding
+    # header or peer IP is used for trust or tracking.
+    if bind not in ("127.0.0.1","0.0.0.0"):raise ValueError("Unsupported judge bind")
+    if bind!="127.0.0.1" and (not secure or not public_origin):raise ValueError("Public judge requires a secure cookie and reviewed HTTPS public origin")
+    public=origin_authority(public_origin) if public_origin is not None else None
+    if public and not secure:raise ValueError("Public HTTPS origin requires a secure guest cookie")
+    limiter=request_window or GuestRequestWindow()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*a):pass
         def setup(self):super().setup();self.connection.settimeout(8)
@@ -146,73 +206,132 @@ def server(demo,port,bind="127.0.0.1",secure=False):
             self.end_headers()
             try:self.wfile.write(data)
             except (BrokenPipeError,ConnectionResetError):pass
-        def sid(self):
-            matches=re.findall(r"(?:^|;\s*)phantom_demo=([a-f0-9]{64})(?:;|$)",self.headers.get("Cookie",""))
-            sid=matches[0] if len(matches)==1 else ""
-            if not demo.exists(sid):raise Rejected("Begin a fresh demo session.",401)
+        def expected_origin(self):
+            return public if public else ("http://127.0.0.1:"+str(self.server.server_port),"127.0.0.1:"+str(self.server.server_port))
+        def host(self):
+            origin,authority=self.expected_origin()
+            if self.headers.get_all("Host")!=[authority]:raise Rejected("Host not admitted.",403)
+            return origin
+        def origin(self,required=True):
+            expected=self.host()
+            values=self.headers.get_all("Origin")
+            if (required and values!=[expected]) or (not required and values not in (None,[expected])):
+                raise Rejected("Origin mismatch",403)
+            fetch=self.headers.get_all("Sec-Fetch-Site")
+            if fetch not in (None,["same-origin"],["none"]):raise Rejected("Cross-origin API request refused.",403)
+        def sid(self,optional=False):
+            sid=cookie_sid(self.headers)
+            if not sid or not demo.exists(sid):
+                if optional:return None
+                raise Rejected("Begin a fresh demo session.",401)
+            limiter.check(sid,self.command)
             return sid
-        def origin(self):
-            if self.headers.get("Origin") not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")):raise Rejected("Origin mismatch",403)
+        def body_size(self,maximum):
+            values=self.headers.get_all("Content-Length") or []
+            if self.headers.get("Transfer-Encoding") is not None or len(values)!=1 or not values[0].isdigit():
+                raise Rejected("Invalid request body framing.")
+            size=int(values[0])
+            if not 0<size<=maximum:raise Rejected("Invalid request body.")
+            return size
+        def read_json(self,size):
+            data=self.rfile.read(size)
+            if len(data)!=size:raise Rejected("Incomplete request body.")
+            def exact_object(pairs):
+                out=dict(pairs)
+                if len(out)!=len(pairs):raise Rejected("Duplicate request field.")
+                return out
+            return json.loads(data,object_pairs_hook=exact_object,parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid number")))
+        def reply_error(self,e):
+            extra={"Retry-After":str(e.retry_after)} if getattr(e,"retry_after",None) is not None else None
+            self.send(e.status,{"error":str(e)},extra=extra)
         def do_GET(self):
             try:
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
+                self.host()
+                if self.path.startswith("/api/"):self.origin(required=False)
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
                     p=validate_project(canonical(PREPARED))
                     with demo.db() as d:
+                        d.execute("BEGIN")
                         availability=demo.chat.state(d,"");voice=demo.voice.state(d,"")
-                    return self.send(200,{"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":availability["chat_available"] if demo.chat.model else bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
+                        lanes=demo.lane_availability(d,"",availability,voice)
+                        build_available=lanes["build"]["available"]
+                    return self.send(200,{"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":build_available,"lanes":lanes,"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path=="/api/browser.jpg":return self.send(200,demo.browser_image(self.sid()),"image/jpeg",{"Content-Disposition":"inline; filename=phantom-notes.jpg"})
+                if self.path.startswith("/api/site/"):
+                    # No decode, arbitrary path, query, file read, share token or external URL.
+                    match=re.fullmatch(r"/api/site/([a-z][a-z0-9-]{0,31}\.html|style\.css|brand\.svg)",self.path)
+                    if not match:raise Rejected("Site page unavailable.",404)
+                    r=demo.state(self.sid())["runs"].get("build",{})
+                    if r.get("state")!="complete":raise Rejected("Site unavailable for this session.",404)
+                    artifact=r["result"]
+                    if artifact.get("manifest",{}).get("format")!="phantom-multipage-static/v3":raise Rejected("Site unavailable for this session.",404)
+                    project=artifact["project"];generation=artifact["manifest"]["generation"]
+                    try:verified=site_manifest(project,generation)
+                    except (InvalidProject,ValueError,TypeError,KeyError):raise Rejected("Site evidence mismatch.",409)
+                    if verified!=artifact["manifest"]:raise Rejected("Site evidence mismatch.",409)
+                    name=match.group(1)
+                    if name not in project["files"]:raise Rejected("Site page unavailable.",404)
+                    mime="text/html; charset=utf-8" if name.endswith(".html") else "text/css; charset=utf-8" if name=="style.css" else "image/svg+xml"
+                    policy="default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+                    return self.send(200,project["files"][name].encode(),mime,{"Content-Security-Policy":policy})
                 if self.path in ("/api/research.md","/api/build.zip"):
                     kind="research" if self.path.endswith(".md") else "build";r=demo.state(self.sid())["runs"].get(kind,{})
                     if r.get("state")!="complete":raise Rejected("Completed artifact unavailable.",404)
                     data=r["result"]
                     if kind=="research":return self.send(200,data["content"].encode(),"text/markdown; charset=utf-8",{"Content-Disposition":"attachment; filename=phantom-sources.md"})
-                    return self.send(200,archive(validate_project(canonical(data["project"])),generation=data.get("manifest",{}).get("generation")),"application/zip",{"Content-Disposition":"attachment; filename=phantom-project.zip"})
+                    payload=site_archive(data["project"],data["manifest"]["generation"]) if data.get("manifest",{}).get("format")=="phantom-multipage-static/v3" else archive(validate_project(canonical(data["project"])),generation=data.get("manifest",{}).get("generation"))
+                    return self.send(200,payload,"application/zip",{"Content-Disposition":"attachment; filename=phantom-project.zip"})
                 raise Rejected("Not found.",404)
-            except (Rejected,ChatRejected) as e:return self.send(e.status,{"error":str(e)})
+            except (Rejected,ChatRejected,AdmissionRejected) as e:return self.reply_error(e)
+            except sqlite3.Error:return self.send(503,{"error":"Guest service temporarily unavailable. Refresh manually."})
         def do_POST(self):
             try:
                 self.origin()
-                size=int(self.headers.get("Content-Length","0"))
                 if self.path=="/api/voice":
+                    size=self.body_size(MAX_AUDIO_BYTES)
                     sid=self.sid()
                     if not demo.voice.adapter:raise Rejected("Recorded voice unavailable.",503)
-                    if self.headers.get("X-Phantom-Voice-Consent")!="yes" or self.headers.get("Content-Type")!="audio/wav" or not 46<=size<=MAX_AUDIO_BYTES:raise Rejected("Review a bounded WAV recording and consent first.")
-                    request_id=self.headers.get("X-Phantom-Voice-Request","")
+                    if self.headers.get_all("X-Phantom-Voice-Consent")!=["yes"] or self.headers.get_all("Content-Type")!=["audio/wav"] or not 46<=size<=MAX_AUDIO_BYTES:raise Rejected("Review a bounded WAV recording and consent first.")
+                    request_ids=self.headers.get_all("X-Phantom-Voice-Request") or []
+                    if len(request_ids)!=1:raise Rejected("Invalid recording request identity.")
+                    request_id=request_ids[0]
                     audio=self.rfile.read(size)
                     if len(audio)!=size:raise Rejected("Incomplete recording.")
                     return self.send(200,demo.voice.transcribe(sid,request_id,audio))
-                if not 0<size<=(26000 if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 3000 if self.path=="/api/research" else 128) or self.headers.get("Content-Type")!="application/json":raise Rejected("Invalid request body.")
-                body=json.loads(self.rfile.read(size))
+                size=self.body_size(26000 if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 3000 if self.path=="/api/research" else 128)
+                if self.headers.get_all("Content-Type")!=["application/json"]:raise Rejected("Invalid request body.")
+                body=self.read_json(size)
                 if self.path=="/api/session":
                     if body!={}:raise Rejected("Only an empty session request is accepted.")
-                    try:sid=self.sid()
-                    except Rejected:sid=demo.session()
-                    return self.send(200,{"ok":True},"application/json",{"Set-Cookie":"phantom_demo="+sid+"; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if secure else "")})
+                    sid=self.sid(optional=True)
+                    if sid is None:sid=demo.session()
+                    return self.send(200,{"ok":True,"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False}},"application/json",{"Set-Cookie":"phantom_demo="+sid+"; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if secure else "")})
                 if self.path=="/api/chat":
-                    if not isinstance(body,dict) or set(body) not in ({"request_id","text","include_history","consent"},{"request_id","text","include_history","consent","history_scope"}) or body["consent"] is not True:raise Rejected("Review the text and consent first.")
+                    if not isinstance(body,dict) or set(body)-{"locale"} not in ({"request_id","text","include_history","consent"},{"request_id","text","include_history","consent","history_scope"}) or body["consent"] is not True:raise Rejected("Review the text and consent first.")
                     sid=self.sid()
                     if body["include_history"] is True:
                         marker=body.get("history_scope")
                         if not isinstance(marker,str) or not hmac.compare_digest(marker,history_scope(sid)):raise Rejected("Review the history choice for this session again.",403)
-                    if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"]):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
+                    if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"],body.get("locale")):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
                     return self.send(202,{"ok":True,"request_id":body["request_id"]})
                 if self.path=="/api/research":
                     if not isinstance(body,dict) or set(body)!={"topic","consent"} or body["consent"] is not True or not isinstance(body["topic"],str):raise Rejected("Review the public scholarly topic and consent first.")
                     demo.submit(self.sid(),"research",body["topic"]);return self.send(202,{"ok":True})
                 if self.path=="/api/build":
-                    if not isinstance(body,dict) or set(body)!={"description","consent"} or body["consent"] is not True or not isinstance(body["description"],str):raise Rejected("Review the static project description and consent first.")
-                    demo.submit(self.sid(),"build",body["description"]);return self.send(202,{"ok":True})
+                    if not isinstance(body,dict) or set(body) not in ({"description","consent"},{"description","consent","mode"}) or body["consent"] is not True or not isinstance(body["description"],str) or ("mode" in body and body["mode"]!="multipage"):raise Rejected("Review the static project description and consent first.")
+                    demo.submit(self.sid(),"build",body["description"],multipage=body.get("mode")=="multipage");return self.send(202,{"ok":True})
                 if self.path=="/api/run":
                     if not isinstance(body,dict) or set(body)!={"kind","consent"} or body["consent"] is not True:raise Rejected("Review the fixed public workload and consent first.")
                     demo.submit(self.sid(),body["kind"]);return self.send(202,{"ok":True})
                 raise Rejected("Not found.",404)
-            except (Rejected,ChatRejected) as e:return self.send(e.status,{"error":str(e)})
-            except (ValueError,TypeError):return self.send(400,{"error":"Invalid request."})
+            except (Rejected,ChatRejected,AdmissionRejected) as e:return self.reply_error(e)
+            except sqlite3.Error:return self.send(503,{"error":"Guest service temporarily unavailable. Review state before another request."})
+            except (ValueError,TypeError,UnicodeError):return self.send(400,{"error":"Invalid request."})
     class LimitedServer(ThreadingHTTPServer):
         daemon_threads=True;request_queue_size=16
         slots=threading.BoundedSemaphore(16)
@@ -226,7 +345,12 @@ def server(demo,port,bind="127.0.0.1",secure=False):
     return LimitedServer((bind,port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--public-origin",help="Explicit reviewed public HTTPS origin; required for nonloopback bind");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");args=p.parse_args()
+    if args.bind!="127.0.0.1" and (not args.secure_cookie or not args.public_origin):raise SystemExit("Public judge requires secure cookie and an explicitly reviewed HTTPS origin.")
+    if args.public_origin:
+        try:origin_authority(args.public_origin)
+        except ValueError as e:raise SystemExit(str(e)) from None
+        if not args.secure_cookie:raise SystemExit("Public HTTPS origin requires secure cookie.")
     if args.enable_recorded_voice and not args.muse_connector:raise SystemExit("Recorded voice requires the reviewed custom connector.")
     if args.enable_muse and args.bind!="127.0.0.1":raise SystemExit("Direct Muse credential mode is private loopback only.")
     os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -238,5 +362,5 @@ def main():
         chat_model=MuseAdapter(gateway=args.muse_connector) if args.muse_connector else MuseAdapter(os.environ.get("PHANTOM_MUSE_API_KEY")) if args.enable_muse else None
         voice_model=MuseVoiceAdapter(args.muse_connector) if args.enable_recorded_voice else None
         demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model,voice_model=voice_model)
-        server(demo,args.port,args.bind,args.secure_cookie).serve_forever()
+        server(demo,args.port,args.bind,args.secure_cookie,args.public_origin).serve_forever()
 if __name__=="__main__":main()

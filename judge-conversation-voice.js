@@ -1,7 +1,7 @@
 /* Page-local voice lifecycle. No network, automatic recording or persistent consent. */
 "use strict";
 (function(root){
- function createVoiceSession({synth=()=>root.speechSynthesis,makeUtterance=text=>new root.SpeechSynthesisUtterance(text),onStatus=()=>{},isBusy=()=>false}={}){
+ function createVoiceSession({synth=()=>root.speechSynthesis,makeUtterance=text=>new root.SpeechSynthesisUtterance(text),onStatus=()=>{},isBusy=()=>false,language=()=>root.navigator?.language||"en-US"}={}){
   let enabled=false,clip=null,epoch=0,playEpoch=0,playing=false,eligible=new Set(),handled=new Set();
   const status=(text,active=playing)=>onStatus({text,playing:active});
   function stopPlayback(report=false){playEpoch++;const had=playing;playing=false;try{synth()?.cancel()}catch{}if(report&&had)status("Playback stopped.",false);return had}
@@ -16,7 +16,7 @@
    stopPlayback();const engine=synth();let voices;
    try{voices=engine?.getVoices()?.filter(v=>v.localService===true)||[]}catch{voices=[]}
    if(!voices.length){status("No on-device voice available. Read the reply or use Listen later.",false);return false}
-   const voice=voices.find(v=>v.lang?.startsWith(root.navigator?.language?.split("-")[0]||"en"))||voices[0];
+   const wanted=language(),base=String(wanted).split("-")[0].toLowerCase();const voice=voices.find(v=>v.lang?.toLowerCase()===String(wanted).toLowerCase())||voices.find(v=>v.lang?.split("-")[0].toLowerCase()===base);if(!voice){status("No matching on-device voice for the selected language.",false);return false}
    // Bound local playback; full answer remains visible in chat.
    const textForSpeech=text.slice(0,4000),id=++playEpoch;
    let utterance;try{utterance=makeUtterance(textForSpeech);utterance.voice=voice;utterance.lang=voice.lang;utterance.rate=.96}catch{status("On-device playback unavailable.",false);return false}

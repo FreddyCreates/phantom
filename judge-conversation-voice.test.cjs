@@ -9,3 +9,9 @@ test("session opt-in only speaks own newly sent completed turn once",()=>{const 
 test("speaking interrupt resets eligible turns and stale speech callbacks",()=>{const {h,spoken,statuses}=fixture();h.setSpokenReplies(true);h.markSent(A);h.acceptTurns([{request_id:A,state:"complete",answer:"one"}]);h.markSent(B);h.interrupt();const count=statuses.length;spoken[0].onend();assert.equal(statuses.length,count);assert(!h.acceptTurns([{request_id:B,state:"complete",answer:"two"}]));h.reset();assert(!h.spokenReplies())});
 test("no speech while recording and unavailable response not narrated",()=>{const {h,spoken,busy}=fixture();h.setSpokenReplies(true);h.markSent(A);busy(true);assert(!h.acceptTurns([{request_id:A,state:"complete",answer:"one"}]));busy(false);assert(!h.acceptTurns([{request_id:A,state:"complete",answer:"one"}]));h.markSent(B);assert(!h.acceptTurns([{request_id:B,state:"unavailable",answer:"fake"}]));assert.equal(spoken.length,0)});
 test("remote voices refused, never fall back silently",()=>{const statuses=[];const h=createVoiceSession({synth:()=>({cancel(){},getVoices:()=>[{localService:false}],speak(){assert.fail()}}),onStatus:s=>statuses.push(s)});assert(!h.speakLocal("text"));assert.match(statuses[0].text,/No on-device/)});
+test("selected locale uses only matching installed local voices",()=>{
+ let locale="es-ES";const spoken=[],statuses=[],es={localService:true,lang:"es-MX"},en={localService:true,lang:"en-US"},arRemote={localService:false,lang:"ar-SA"};
+ const h=createVoiceSession({language:()=>locale,synth:()=>({cancel(){},getVoices:()=>[en,es,arRemote],speak:u=>spoken.push(u)}),makeUtterance:text=>({text}),onStatus:s=>statuses.push(s)});
+ assert(h.speakLocal("Hola"));assert.equal(spoken[0].voice,es);locale="ar-SA";assert(!h.speakLocal("مرحبا"));assert.equal(spoken.length,1);assert.match(statuses.at(-1).text,/No matching on-device/);
+ locale="en-US";assert(h.speakLocal("hello"));assert.equal(spoken[1].voice,en);
+});

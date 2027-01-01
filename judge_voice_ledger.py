@@ -14,10 +14,8 @@ class VoiceLedger:
     def state(self,d,sid):
         from judge_muse import CAP,MAX_ADMISSIONS
         rows=d.execute("SELECT request_id,state,receipt,error,diagnostic FROM judge_voice_admissions WHERE session=? ORDER BY rowid",(sid,)).fetchall()
-        n,spent=self.chat.count(d)
-        blocked=bool(d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0])
         remaining=max(0,VOICE_MAX_SESSION_ADMISSIONS-len(rows))
-        return {"recorded_voice_enabled":bool(self.adapter),"recorded_voice_available":bool(self.adapter) and not blocked and remaining>0 and n<MAX_ADMISSIONS and spent+VOICE_RESERVE_MICRO_USD<=CAP,"recorded_voice_remaining":remaining,"recorded_voice_receipts":[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]}
+        return {"recorded_voice_enabled":bool(self.adapter),"recorded_voice_available":bool(self.adapter) and remaining>0 and self.chat.model_available(d,sid,VOICE_RESERVE_MICRO_USD),"recorded_voice_remaining":remaining,"recorded_voice_receipts":[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]}
     def transcribe(self,sid,request_id,audio):
         from judge_muse import CAP,MAX_ADMISSIONS
         if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):raise ChatRejected("Invalid recording request.")
@@ -35,8 +33,7 @@ class VoiceLedger:
             own=d.execute("SELECT state FROM judge_voice_admissions WHERE session=?",(sid,)).fetchall()
             if len(own)>=VOICE_MAX_SESSION_ADMISSIONS:raise ChatRejected("Recording allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One recording at a time.",409)
-            n,spent=self.chat.count(d)
-            if n>=MAX_ADMISSIONS or spent+VOICE_RESERVE_MICRO_USD>CAP:raise ChatRejected("Demo model budget reached.",429)
+            self.chat.require_admission(d,sid,VOICE_RESERVE_MICRO_USD)
             d.execute("INSERT INTO judge_voice_admissions(session,request_id,fingerprint,frames,state,reserve,created) VALUES(?,?,?,?,'pending',?,?)",(sid,request_id,fingerprint,frames,VOICE_RESERVE_MICRO_USD,int(time.time())))
         # Audio exists only in this request's memory; no URL, temp file, blob store, or queue persistence.
         with self.worker_lock:

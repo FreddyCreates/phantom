@@ -47,3 +47,12 @@ python judge.py --state ./private-judge-state --port 8081
 ```
 
 Do not publish owner capabilities, real user state, connector credentials, or unreviewed deployment configuration.
+
+## Integrated workspace update (review candidate)
+
+- Full 2–5 page static sites with local assets, source files, downloadable ZIP and session-bound Open Site navigation. External hosting remains a separate reviewed step.
+- A 36-language interface selector, four right-to-left layouts, and a selected-language model hint; provider language fluency is not certified by interface coverage.
+- Optional Talk mode with explicit audio and ordinary-chat consent, bounded conversation turns, microphone gating, edit window and local spoken response. Work and service requests remain drafts for separate review.
+- Forward-only conversation/work ordering, read-only allowance reasons, and expired-session view clearing.
+
+These integrations preserve existing guest and shared model caps; they do not grant owner authority, public deployment rights, external browsing or financial execution. See MULTIPAGE-SITES.md, PHANTOM_LANGUAGES.md, HANDSFREE-REVIEW.md and SESSION-CONTINUITY-REVIEW.md.

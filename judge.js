@@ -1,81 +1,252 @@
 "use strict";
 const $=id=>document.getElementById(id);
+const I18N=window.PhantomLocales;
+let locale=I18N.DEFAULT,localeExplicit=false,localeStorage=null;
+try{localeStorage=window.localStorage;locale=I18N.read(localeStorage);localeExplicit=I18N.valid(localeStorage.getItem("phantom.locale.v1"))}catch{}
+const t=k=>I18N.t(locale,k), tr=(k,english)=>locale===I18N.DEFAULT?english:t(k);
+// New workspace controls: localized in English, Spanish and Arabic; the
+// existing locale dictionary continues covering navigation across all languages.
+const deskLabels={
+ "es-ES":{fit:"Ajustar",phone:"Teléfono",reload:"Recargar vista",download:"Descargar ZIP",copyFile:"Copiar archivo",copySource:"Copiar código",copied:"Copiado.",clipboard:"Portapapeles no disponible. Usa Descargar.",loading:"Abriendo vista previa…",loadUnavailable:"No se confirmó la vista previa. Revisa el código o recarga.",example:"Ejemplo preparado",capture:"Captura del navegador",project:"Proyecto entregado",research:"Investigación entregada",allFiles:"Todos los archivos",plan:"Plan capturado",register:"Registro de fuentes",actualCapture:"Captura real sin conexión",previewFooter:"Vista previa estática · Scripts desactivados",browserFooter:"Entorno propio sin conexión · Sin escrituras externas",researchFooter:"Registro de fuentes · Revisa fuentes primarias",format:"Formato",files:"Archivos",digest:"Huella del código",deployment:"Despliegue",model:"Modelo",review:"Revisión del código",jpegDigest:"SHA-256 del JPEG",source:"Origen",steps:"Pasos",sources:"Fuentes",markdownDigest:"SHA-256 de Markdown",observed:"Observado",coverage:"Registros de cobertura"},
+ "ar-SA":{fit:"ملاءمة",phone:"هاتف",reload:"إعادة تحميل المعاينة",download:"تنزيل ZIP",copyFile:"نسخ الملف",copySource:"نسخ المصدر",copied:"تم النسخ.",clipboard:"الحافظة غير متاحة. استخدم التنزيل.",loading:"جارٍ فتح المعاينة…",loadUnavailable:"لم يتم تأكيد المعاينة. افحص المصدر أو أعد التحميل.",example:"مثال مُعدّ",capture:"لقطة المتصفح",project:"مخرجات المشروع",research:"مخرجات البحث",allFiles:"جميع ملفات المصدر",plan:"الخطة الملتقطة",register:"سجل المصادر",actualCapture:"لقطة فعلية دون اتصال",previewFooter:"معاينة ثابتة · البرامج النصية معطلة",browserFooter:"بيئة محلية دون اتصال · لا كتابة خارجية",researchFooter:"سجل المصادر · راجع المصادر الأولية",format:"التنسيق",files:"الملفات",digest:"بصمة المصدر",deployment:"النشر",model:"النموذج",review:"مراجعة المصدر",jpegDigest:"بصمة SHA-256 للصورة",source:"المصدر",steps:"الخطوات",sources:"المصادر",markdownDigest:"بصمة SHA-256 للمستند",observed:"وقت الرصد",coverage:"سجلات التغطية"}
+};
+const dt=(key,english)=>deskLabels[locale]?.[key]??english;
+const localizedNodes=[
+ [".brand small","personal"],[".chat-title h2","today"],[".welcome h1","heading"],[".welcome p","intro"],
+ ["#research strong","research"],["#research small","sources"],["#browser strong","browser"],["#build strong","build"],["#services strong","services"],["#services small","travel"],
+ ["#workspace-panel .workspace-title h2","workspace"],["#workspace-home span","work"],["#live-research span","research"],["#live-build span","project"],["#live-browser span","browser"],["#service-tab span","services"],
+ ["#preview","preview"],["#source","source"],["#receipts","receipt"],["#file-tree .eyebrow","files"],["#empty .home-heading h3","yourWork"],["#work-empty p","empty"],["#locale-label","language"],["#transcribe","transcribe"],[".footnote","reviewBefore"],["#stop-spoken-reply","stopPlayback"]
+];
+const originalNodes=new Map(localizedNodes.map(([selector])=>[selector,document.querySelector(selector)?.innerHTML]));
+function applyLocale(){
+ document.documentElement.lang=locale;document.documentElement.dir=I18N.locales[locale].dir;
+ for(const [selector,k] of localizedNodes){const el=document.querySelector(selector);if(!el)continue;if(locale===I18N.DEFAULT&&selector===".welcome h1")el.innerHTML=originalNodes.get(selector);else el.textContent=t(k)}
+ $("locale-picker").setAttribute("aria-label",t("language"));
+ $("voice-draft").placeholder=t("ask");$("run").setAttribute("aria-label",locale===I18N.DEFAULT?"Send selected task":t("send"));
+ for(const [id,k] of [["mobile-chat","chat"],["mobile-workspace","work"]]){const el=$(id),node=[...el.childNodes].find(n=>n.nodeType===3);if(node)node.textContent=t(k);el.setAttribute("aria-label",locale===I18N.DEFAULT?(id==="mobile-chat"?"Conversation":"Workspace"):t(k))}
+ for(const [id,k] of [["spoken-replies","spoken"],["include-history","historyConsent"],["record-consent","clipConsent"]])for(const n of $(id).parentElement.childNodes)if(n.nodeType===3)n.textContent=" "+t(k);
+ $("locale-picker").title=t("voiceDevice");
+ $("preview-fit").textContent=dt("fit","Fit");$("preview-mobile").textContent=dt("phone","Phone");
+ $("preview-fit").setAttribute("aria-label",dt("fit","Fit preview"));$("preview-mobile").setAttribute("aria-label",dt("phone","Phone width preview"));
+ $("preview-reload").setAttribute("aria-label",dt("reload","Reload static preview"));$("preview-reload").title=dt("reload","Reload static preview");
+
+ $("voice-status").textContent=t("talk");$("review-draft").textContent=tr("review","Review");
+}
+for(const [id,item] of Object.entries(I18N.locales)){const o=document.createElement("option");o.value=id;o.textContent=item.label;$("locale-picker").append(o)}
+$("locale-picker").value=locale;applyLocale();
+
 const task={
  research:{prompt:"Find sources on durable workflow replay and intent logging.",scope:"The fixed search terms “durable workflow replay intent logging” go to Crossref and Europe PMC. No personal context is sent."},
  browser:{prompt:"Create a reading plan in the local Notes browser.",scope:"Open the owned offline fixture, enter the fixed plan, read it back and capture the actual screen. No website or personal data is accessed."},
  build:{prompt:"Build a daily focus dashboard.",scope:"A fixed fictional prototype request goes to the reviewed zero-cost model. The generated code is never executed."}
 };
-let selectedFile=null,browserOpen=false,serviceOpen=false,homeOpen=true,selectedKind=null,session=false,state=null,selectedArtifact=null,interval=null,activeSpeech=null,modelEnabled=false,buildAvailable=false,buildProvider=null,browserEnabled=false,chatEnabled=false,chatAvailable=false,chatRemaining=5,chatRequest=null,historyChoice=false,historyMarker=null,draftFinalized=true,localIntent=null,recordedModule=null,recorder=null,recordedClip=null,clipPreviewUrl=null,recordGeneration=0,recordingState="idle",transcribing=false,voiceEnabled=false,voiceAvailable=false,voiceRemaining=0,sending=false,sample=null;
-const conversationVoice=window.PhantomConversationVoice.createVoiceSession({isBusy:()=>!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing,onStatus:({text,playing})=>{$("spoken-status").textContent=text;$("stop-spoken-reply").hidden=!playing}});
-$("spoken-replies").onchange=()=>{const value=conversationVoice.setSpokenReplies($("spoken-replies").checked);$("spoken-status").textContent=value?"Only new replies you explicitly send. On-device voice.":"Spoken replies off."};
-$("stop-spoken-reply").onclick=()=>conversationVoice.interrupt();
+let buildMode="single",sitePage="index.html",selectedFile=null,browserOpen=false,serviceOpen=false,homeOpen=true,selectedKind=null,session=false,state=null,selectedArtifact=null,interval=null,activeSpeech=null,modelEnabled=false,buildAvailable=false,buildProvider=null,browserEnabled=false,chatEnabled=false,chatAvailable=false,chatRemaining=5,chatRequest=null,historyChoice=false,historyMarker=null,draftFinalized=true,localIntent=null,recordedModule=null,recorder=null,recordedClip=null,clipPreviewUrl=null,recordGeneration=0,recordingState="idle",transcribing=false,voiceEnabled=false,voiceAvailable=false,voiceRemaining=0,sending=false,sample=null;
+let handsfree=null,hfScope=null,clearingSession=false;const hfActive=()=>!!handsfree?.active();
+const conversationVoice=window.PhantomConversationVoice.createVoiceSession({language:()=>locale,isBusy:()=>!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing,onStatus:({text,playing})=>{$("spoken-status").textContent=text;$("stop-spoken-reply").hidden=!playing;handsfree?.playbackStatus({text,playing})}});
+$("spoken-replies").onchange=()=>{if(hfActive())handsfree.stop("Conversation stopped; use manual spoken replies.");const value=conversationVoice.setSpokenReplies($("spoken-replies").checked);$("spoken-status").textContent=value?"Only new replies you explicitly send. On-device voice.":"Spoken replies off."};
+$("stop-spoken-reply").onclick=()=>{if(hfActive())handsfree.stop("Conversation stopped.");else conversationVoice.interrupt()};
 const call=async(path,body)=>{const r=await fetch(path,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const data=await r.json();if(!r.ok){const e=Error(data.error||"Request unavailable");e.status=r.status;throw e}return data};
-function setView(view){$("app").dataset.view=view;$("mobile-chat").classList.toggle("active",view==="chat");$("mobile-workspace").classList.toggle("active",view==="work");if(view==="work")$("work-dot").hidden=true}
+function setView(view){if(view==="work"&&hfActive())handsfree.stop("Conversation stopped when opening Work.");$("app").dataset.view=view;$("mobile-chat").classList.toggle("active",view==="chat");$("mobile-workspace").classList.toggle("active",view==="work");if(view==="work")$("work-dot").hidden=true}
 $("mobile-chat").onclick=$("workspace-close").onclick=()=>setView("chat");$("mobile-workspace").onclick=$("header-workspace").onclick=()=>setView("work");
 $("header-details").onclick=()=>{$("about").hidden=!$("about").hidden;$("about").open=!$("about").hidden};
-function setModel(value,provider,available){modelEnabled=!!value;buildProvider=provider;buildAvailable=available!==false&&modelEnabled;$("build-subtitle").textContent=buildAvailable&&provider==="muse-spark-1.3"?"Describe a static app":modelEnabled?"Example available":"Model unavailable";$("provider-status").textContent=modelEnabled?provider==="muse-spark-1.3"?"Muse Spark configured":"Free model configured":"Public research";}
+let laneAvailability={},refreshEpoch=0;
+function laneKey(kind){return kind==="described"?"build":kind==="research-topic"?"research":kind}
+function laneReason(kind){const lane=laneAvailability[laneKey(kind)];return lane&&lane.available===false?lane.reason||"Allowance unavailable.":""}
+function applyLanes(value){const previousReason=laneReason(selectedKind);laneAvailability=value&&typeof value==="object"?value:{};for(const kind of ["research","build","browser"]){const reason=laneReason(kind),el=$(kind);el.title=reason||"";el.setAttribute("aria-description",reason||"");if(reason)el.querySelector("small").textContent=reason;else if(kind==="research")el.querySelector("small").textContent=t("sources")}if(selectedKind&&laneReason(selectedKind)){statusText(laneReason(selectedKind));$("review").hidden=true;$("consent").checked=false}else if(previousReason&&selectedKind)showKind(selectedKind,true);updateSend()}
+function setModel(value,provider,available){modelEnabled=!!value;buildProvider=provider;buildAvailable=available!==false&&modelEnabled;$("build-subtitle").textContent=buildAvailable&&provider==="muse-spark-1.3"?tr("describe","Describe a static app"):modelEnabled?"Example available":tr("unavailable","Model unavailable");$("provider-status").textContent=modelEnabled?provider==="muse-spark-1.3"?"Muse Spark configured":"Free model configured":"Public research";}
 function setChat(enabled,available,remaining=5){chatEnabled=!!enabled;chatAvailable=!!available;chatRemaining=remaining;if(chatEnabled)$("provider-status").textContent=chatAvailable?"Muse Spark configured":"Conversation unavailable";updateSend()}
 function setRecorded(enabled,available,remaining){voiceEnabled=!!enabled;voiceAvailable=!!available;voiceRemaining=remaining||0;updateRecordingUi()}
-function setBrowser(value){browserEnabled=!!value;if(browserOpen)renderBrowserWorkspace();$("browser-subtitle").textContent=browserEnabled?"Reading plan · offline":"Runtime unavailable";updateSend()}
+function setBrowser(value){browserEnabled=!!value;if(browserOpen)renderBrowserWorkspace();$("browser-subtitle").textContent=browserEnabled?t("offline"):tr("unavailable","Runtime unavailable");updateSend()}
 function statusText(t){$("status").textContent=t}
 function showKind(k,keepDraft=false){
- localIntent=null;$("review-draft").textContent="Review";
+ localIntent=null;$("review-draft").textContent=t("review");
  if(!keepDraft){$("voice-draft").value="";$("review-draft").hidden=true}
- selectedKind=k;for(const name of ["research","build","browser"])$(name).classList.toggle("selected",name===k||(name==="build"&&k==="described")||(name==="research"&&k==="research-topic"));
- const described=k==="described",topic=k==="research-topic";$("voice-draft").placeholder=topic?"Enter a public scholarly research topic…":described?"Describe the website or app you want…":"Ask Phantom anything…";
+ const previousKind=selectedKind;selectedKind=k;for(const name of ["research","build","browser"])$(name).classList.toggle("selected",name===k||(name==="build"&&k==="described")||(name==="research"&&k==="research-topic"));
+ const described=k==="described",topic=k==="research-topic";if(!described)buildMode="single";else if(previousKind!=="described")buildMode=multipageIntent($("voice-draft").value)?"multipage":"single";$("build-format").hidden=!described;$("site-mode").value=buildMode;$("voice-draft").placeholder=topic?tr("research","Enter a public scholarly research topic…"):described?tr("describe","Describe the website or app you want…"):t("ask");
  $("clear").hidden=!k&&!$("voice-draft").value;$("task-preview").hidden=!k||k==="chat";$("consent").checked=false;
- const chat=k==="chat",disabled=described&&(!buildAvailable||buildProvider!=="muse-spark-1.3")||k==="build"&&(!modelEnabled||!buildAvailable)||k==="browser"&&!browserEnabled||chat&&(!chatEnabled||!chatAvailable||!chatRemaining);
+ const chat=k==="chat",disabled=!!laneReason(k)||described&&(!buildAvailable||buildProvider!=="muse-spark-1.3")||k==="build"&&(!modelEnabled||!buildAvailable)||k==="browser"&&!browserEnabled||chat&&(!chatEnabled||!chatAvailable||!chatRemaining);
  $("review").hidden=!k||disabled;$("history-option").hidden=!chat||disabled||!(state?.chat_turns||[]).some(t=>t.state==="complete");$("include-history").checked=!!(historyChoice&&historyMarker&&historyMarker===state?.history_scope);
- $("description").textContent=topic?"Public scholarly source discovery":described?disabled?"Custom build unavailable.":"Static website · public brief only":k&&!chat?disabled?(k==="browser"?"The offline browser runtime is unavailable." :modelEnabled?"Build allowance unavailable.":"Explore the prepared software example."):task[k].prompt:"";
- $("scope").textContent=topic?"Send a public topic up to 400 UTF-8 bytes to Crossref and Europe PMC. Bibliographic references, not a full-text paper. No private details.":described?"Send up to 1,600 UTF-8 bytes to Muse. Static HTML/CSS only; no accounts, external services, private information or deployment.":chat?"Your reviewed text goes to Meta Muse Spark 1.3. No external actions or browsing. Do not send private information. Earlier turns are only included if you choose.":k?task[k].scope:"";
- $("consent-text").textContent=topic?"Search this public topic":described?"Send project description to Muse":chat?"Send text to Muse":"Send this fixed public task";
- statusText(disabled?(chat?chatEnabled?"Conversation allowance unavailable.":"Conversation model unavailable.":k==="browser"?"Offline browser currently unavailable." :modelEnabled?"Build allowance unavailable.":"Live model currently unavailable."):"");
+ $("description").textContent=topic?"Public scholarly source discovery":described?disabled?"Custom build unavailable.":(buildMode==="multipage"?"Full website · 2–5 linked static pages":"Static website · public brief only"):k&&!chat?disabled?(k==="browser"?"The offline browser runtime is unavailable." :modelEnabled?"Build allowance unavailable.":"Explore the prepared software example."):task[k].prompt:"";
+ $("scope").textContent=topic?"Send a public topic up to 400 UTF-8 bytes to Crossref and Europe PMC. Bibliographic references, not a full-text paper. No private details.":described?"Send up to 1,600 UTF-8 bytes to Muse. "+(buildMode==="multipage"?"Generate 2–5 linked static pages and local assets. ":"Generate a single static page. ")+"No accounts, external services, private information or deployment.":chat?"Your reviewed text goes to Meta Muse Spark 1.3. No external actions or browsing. Do not send private information. Earlier turns are only included if you choose.":k?task[k].scope:"";
+ $("consent-text").textContent=topic?t("researchConsent"):described?t("buildConsent"):chat?t("consent"):t("fixedConsent");
+ statusText(laneReason(k)||(disabled?(chat?chatEnabled?"Conversation allowance unavailable.":"Conversation model unavailable.":k==="browser"?"Offline browser currently unavailable." :modelEnabled?"Build allowance unavailable.":"Live model currently unavailable."):""));
  updateSend()
 }
 function lengthOk(){return new TextEncoder().encode($("voice-draft").value.trim()).length<=4096}
 function updateSend(){
  const described=selectedKind==="described",topic=selectedKind==="research-topic",run=state?.runs[described?"build":topic?"research":selectedKind],chat=selectedKind==="chat",pending=(state?.chat_turns||[]).some(t=>t.state==="pending"||t.state==="running");
- $("run").disabled=!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!$("consent").checked||!!run||((topic||described)&&!draftFinalized)||(topic&&(!researchTopic($("voice-draft").value)||new TextEncoder().encode(researchTopic($("voice-draft").value)).length>400))||(described&&(!buildAvailable||buildProvider!=="muse-spark-1.3"||!$("voice-draft").value.trim()||new TextEncoder().encode($("voice-draft").value.trim()).length>1600))||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()))
+ $("run").disabled=hfActive()||!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!!laneReason(selectedKind)||!$("consent").checked||!!run||((topic||described)&&!draftFinalized)||(topic&&(!researchTopic($("voice-draft").value)||new TextEncoder().encode(researchTopic($("voice-draft").value)).length>400))||(described&&(!buildAvailable||buildProvider!=="muse-spark-1.3"||!$("voice-draft").value.trim()||new TextEncoder().encode($("voice-draft").value.trim()).length>1600))||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()));syncHandsfreeUi()
 }
-$("research").onclick=()=>{if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("research-topic",true);$("voice-draft").focus()};$("browser").onclick=()=>showKind("browser");
-$("build").onclick=()=>{if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("described",true);$("voice-draft").focus()};
-$("fixed-example").onclick=()=>{setView("chat");showKind("build")};
-$("clear").onclick=()=>{if(activeSpeech)activeSpeech.abort();discardRecording();showKind(null);$("voice-status").textContent="Talk or choose a tool"};$("consent").onchange=updateSend;
+$("research").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for research review.");if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("research-topic",true);$("voice-draft").focus()};$("browser").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for task review.");showKind("browser")};
+$("build").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for project review.");if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("described",true);$("voice-draft").focus()};
+$("site-mode").onchange=()=>{if(selectedKind!=="described")return;buildMode=$("site-mode").value==="multipage"?"multipage":"single";showKind("described",true)};
+$("fixed-example").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for example review.");setView("chat");showKind("build")};
+$("clear").onclick=()=>{if(hfActive())handsfree.stop("Conversation stopped; draft cleared.");if(activeSpeech)activeSpeech.abort();discardRecording();showKind(null);$("voice-status").textContent=t("talk")};$("consent").onchange=updateSend;
 $("include-history").onchange=()=>{historyChoice=!!$("include-history").checked&&!!state?.history_scope&&session;historyMarker=historyChoice?state.history_scope:null;$("include-history").checked=historyChoice};
-function line(kind,text,action,receipt=null){const el=document.createElement("div");el.className="message "+kind;if(kind==="agent"){const author=document.createElement("strong"),avatar=document.createElement("img");avatar.src="/phantom-avatar.webp";avatar.alt="";avatar.width=23;avatar.height=23;avatar.decoding="async";author.className="agent-author";author.append(avatar,document.createTextNode("Phantom"));el.append(author)}const bubble=document.createElement("div");bubble.className="bubble";bubble.textContent=text;if(kind==="agent"&&(action||receipt))bubble.dataset.readable="yes";el.append(bubble);if(action){const b=document.createElement("button");b.className="work-link";b.textContent="Open "+(action==="research"?"research":action==="browser"?"browser":"project")+" ↗";b.onclick=()=>openArtifact(action,true);el.append(b);const listen=document.createElement("button");listen.className="listen";listen.textContent="Listen";listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);el.append(listen)}if(receipt){const mark=document.createElement("small");mark.className="model-receipt";mark.textContent=receipt.model+(receipt.finish_reason==="length"?" · Truncated":"")+" · "+Math.max(0,receipt.total_tokens)+" tokens";el.append(mark);const listen=document.createElement("button");listen.className="listen";listen.textContent="Listen";listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);if(kind==="agent")el.append(listen)}return el}
+function line(kind,text,action,receipt=null){const el=document.createElement("div");el.className="message "+kind;if(kind==="agent"){const author=document.createElement("strong"),avatar=document.createElement("img");avatar.src="/phantom-avatar.webp";avatar.alt="";avatar.width=23;avatar.height=23;avatar.decoding="async";author.className="agent-author";author.append(avatar,document.createTextNode("Phantom"));el.append(author)}const bubble=document.createElement("div");bubble.className="bubble";bubble.textContent=text;if(kind==="agent"&&(action||receipt))bubble.dataset.readable="yes";el.append(bubble);if(action){const b=document.createElement("button");b.className="work-link";b.textContent="Open "+(action==="research"?"research":action==="browser"?"browser":"project")+" ↗";b.onclick=()=>openArtifact(action,true);el.append(b);const listen=document.createElement("button");listen.className="listen";listen.textContent=t("listen");listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);el.append(listen)}if(receipt){const mark=document.createElement("small");mark.className="model-receipt";mark.textContent=receipt.model+(receipt.finish_reason==="length"?" · Truncated":"")+" · "+Math.max(0,receipt.total_tokens)+" tokens";el.append(mark);const listen=document.createElement("button");listen.className="listen";listen.textContent=t("listen");listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);if(kind==="agent")el.append(listen)}return el}
 function renderConversation(){const runs=state?.runs||{},chats=state?.chat_turns||[],names=Object.keys(runs);
  $("welcome").hidden=names.length+chats.length>0;$("messages").replaceChildren();
- for(const name of names){const r=runs[name];$("messages").append(line("user",name==="build"&&state?.build_request?.mode==="described"?state.build_request.description:name==="research"&&state?.research_request?.mode==="described"?"Research "+state.research_request.topic:task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+" Your source register is ready.":name==="browser"?"Your local Notes browser capture is ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Queued for the demo worker…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));if(name!=="browser")$("live-"+name).disabled=r.state!=="complete"}
- for(const t of chats){$("messages").append(line("user",t.prompt));const msg=t.state==="complete"?t.answer:t.state==="pending"?"Queued…":t.state==="running"?"Thinking…":t.error||"This turn did not complete.";const answer=line("agent",msg,null,t.receipt);answer.dataset.chatId=t.request_id;$("messages").append(answer)}
+ for(const k of ["research","build"])$("live-"+k).disabled=true;
+ const renderWork=name=>{const r=runs[name];$("messages").append(line("user",name==="build"&&["described","multipage"].includes(state?.build_request?.mode)?state.build_request.description:name==="research"&&state?.research_request?.mode==="described"?"Research "+state.research_request.topic:task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+" Your source register is ready.":name==="browser"?"Your local Notes browser capture is ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Queued for the demo worker…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));if(name!=="browser")$("live-"+name).disabled=r.state!=="complete"}
+ const renderChat=t=>{$("messages").append(line("user",t.prompt));const msg=t.state==="complete"?t.answer:t.state==="pending"?"Queued…":t.state==="running"?"Thinking…":t.error||"This turn did not complete.";const answer=line("agent",msg,null,t.receipt);answer.dataset.chatId=t.request_id;$("messages").append(answer)}
+ const byId=new Map(chats.map(x=>[x.request_id,x])),timeline=Array.isArray(state?.timeline)?state.timeline:[],orderedWork=new Set(),orderedChat=new Set(),ordered=[];
+ for(const event of timeline){if(event.kind==="work"&&Object.hasOwn(runs,event.item)&&!orderedWork.has(event.item)){orderedWork.add(event.item);ordered.push(event)}else if(event.kind==="chat"&&byId.has(event.item)&&!orderedChat.has(event.item)){orderedChat.add(event.item);ordered.push(event)}}
+ const legacyWork=names.filter(x=>!orderedWork.has(x)),legacyChat=chats.filter(x=>!orderedChat.has(x.request_id));
+ if(legacyWork.length&&legacyChat.length){const note=document.createElement("p");note.className="footnote";note.textContent="Earlier records · exact order between chat and work was not recorded.";$("messages").append(note)}
+ legacyWork.forEach(renderWork);legacyChat.forEach(renderChat);
+ for(const event of ordered){if(event.kind==="work")renderWork(event.item);else renderChat(byId.get(event.item))}
  if(names.length||chats.length)$("conversation").scrollTop=$("conversation").scrollHeight;updateSend()
 }
-async function refresh(){clearTimeout(interval);interval=null;try{const next=await call("/api/state");session=true;setModel(next.model_enabled,next.build_provider,next.build_available);setBrowser(next.browser_enabled);const previous=state?.runs||{},priorChat=state?.chat_turns||[];if(historyMarker&&historyMarker!==next.history_scope){historyChoice=false;historyMarker=null;$("include-history").checked=false}state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);if(JSON.stringify(previous)!==JSON.stringify(next.runs)||JSON.stringify(priorChat)!==JSON.stringify(next.chat_turns)||!Object.keys(next.runs).length)renderConversation();else updateSend();conversationVoice.acceptTurns(next.chat_turns);renderWorkHome();if(browserOpen)renderBrowserWorkspace();for(const name of Object.keys(next.runs)){if(next.runs[name].state==="complete"&&previous[name]?.state!=="complete"){$("work-dot").hidden=false;if(!serviceOpen&&(homeOpen||(browserOpen&&name==="browser")))openArtifact(name,false);if(selectedKind===name||(selectedKind==="described"&&name==="build"))statusText("Work is ready.")}}poll()}catch(e){if(e.status!==401)statusText(e.message);if(e.status===401){const hadSession=session;session=false;discardRecording();if(hadSession){conversationVoice.reset();$("spoken-replies").checked=false;}historyChoice=false;historyMarker=null;$("include-history").checked=false;clearTimeout(interval);interval=null}}}
+function clearSessionView(){
+ clearingSession=true;if(hfActive())handsfree.stop("Session ended. Conversation stopped.");
+ session=false;state=null;historyChoice=false;historyMarker=null;chatRequest=null;localIntent=null;
+ if(activeSpeech)activeSpeech.abort();discardRecording();conversationVoice.reset();$("spoken-replies").checked=false;$("include-history").checked=false;
+ clearTimeout(interval);interval=null;previewSequence++;clearPreviewTimer();selectedArtifact=null;selectedFile=null;sourceText="";sitePage="index.html";$("open-built-site").hidden=true;$("open-built-site").removeAttribute("href");$("site-page-picker").hidden=true;
+ $("frame").removeAttribute("srcdoc");$("frame").removeAttribute("src");$("browser-image").removeAttribute("src");$("download").removeAttribute("href");$("file-list").replaceChildren();
+ $("document").replaceChildren();$("receipt").textContent="";$("receipt-summary").replaceChildren();$("title").textContent="";$("label").textContent="";$("browser-capture-meta").textContent="";$("artifact-feedback").textContent="";
+ $("work-dot").hidden=true;showKind(null);showWorkHome();renderConversation();clearingSession=false;
+}
+async function reloadPublicAvailability(epoch){
+ try{const fresh=await call("/api/sample");if(epoch!==refreshEpoch)return;sample=fresh;setModel(fresh.model_enabled,fresh.build_provider,fresh.build_available);setBrowser(fresh.browser_enabled);setChat(fresh.chat_enabled,fresh.chat_available);setRecorded(fresh.recorded_voice_enabled,fresh.recorded_voice_available,fresh.recorded_voice_remaining);applyLanes(fresh.lanes)}catch{}
+}
+async function refresh(){
+ const epoch=++refreshEpoch;clearTimeout(interval);interval=null;
+ try{
+  const next=await call("/api/state");if(epoch!==refreshEpoch)return;
+  if(state?.history_scope&&state.history_scope!==next.history_scope)clearSessionView();
+  session=true;setModel(next.model_enabled,next.build_provider,next.build_available);setBrowser(next.browser_enabled);
+  const previous=state?.runs||{},priorChat=state?.chat_turns||[],priorTimeline=state?.timeline||[];
+  if(historyMarker&&historyMarker!==next.history_scope){historyChoice=false;historyMarker=null;$("include-history").checked=false}
+  state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);applyLanes(next.lanes);
+  if(JSON.stringify(previous)!==JSON.stringify(next.runs)||JSON.stringify(priorChat)!==JSON.stringify(next.chat_turns)||JSON.stringify(priorTimeline)!==JSON.stringify(next.timeline||[])||!Object.keys(next.runs).length)renderConversation();else updateSend();
+  if(hfActive()){if(hfScope&&hfScope!==next.history_scope)handsfree.stop("Guest session changed. Start again.");else handsfree.observe(next.chat_turns)}else conversationVoice.acceptTurns(next.chat_turns);renderWorkHome();if(browserOpen)renderBrowserWorkspace();
+  for(const name of Object.keys(next.runs)){if(next.runs[name].state==="complete"&&previous[name]?.state!=="complete"){$("work-dot").hidden=false;if(!serviceOpen&&(homeOpen||(browserOpen&&name==="browser")))openArtifact(name,false);if(selectedKind===name||(selectedKind==="described"&&name==="build"))statusText("Work is ready.")}}
+  poll()
+ }catch(e){if(epoch!==refreshEpoch)return;if(e.status!==401){statusText(e.message);return}
+  if(session||state){clearSessionView();applyLanes(Object.fromEntries(["research","build","browser","chat","voice"].map(k=>[k,{available:false,reason:"Session ended. Refreshing public availability."}])));statusText("Session ended. Previous work cleared from this screen.");await reloadPublicAvailability(epoch)}
+  else{session=false;historyChoice=false;historyMarker=null;$("include-history").checked=false}
+ }
+}
 function poll(){if(!interval&&session&&[...Object.values(state?.runs||{}),...(state?.chat_turns||[])].some(r=>r.state==="pending"||r.state==="running"))interval=setTimeout(refresh,1800)}
 $("run").onclick=async()=>{const k=selectedKind;if(activeSpeech||!k||!$("consent").checked||sending||$("run").disabled)return;sending=true;updateSend();try{
  if(!session){await call("/api/session",{});session=true}
  if(k==="chat"){const text=$("voice-draft").value.trim(),history=!!($("include-history").checked&&historyChoice&&historyMarker===state?.history_scope);
-   if(!chatRequest||chatRequest.text!==text||chatRequest.history!==history)chatRequest={id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""),text,history};
-   conversationVoice.markSent(chatRequest.id);await call("/api/chat",{request_id:chatRequest.id,text,include_history:history,consent:true,...(history?{history_scope:historyMarker}:{})});
-   chatRequest=null;showKind(null);$("voice-status").textContent="Talk or choose a tool";await refresh();
+   if(!chatRequest||chatRequest.text!==text||chatRequest.history!==history||chatRequest.locale!==(localeExplicit?locale:null))chatRequest={id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""),text,history,locale:localeExplicit?locale:null};
+   conversationVoice.markSent(chatRequest.id);await call("/api/chat",{request_id:chatRequest.id,text,include_history:history,consent:true,...(chatRequest.locale?{locale:chatRequest.locale}:{}),...(history?{history_scope:historyMarker}:{})});
+   chatRequest=null;showKind(null);$("voice-status").textContent=t("talk");await refresh();
  }else if(k==="research-topic"){const topic=researchTopic($("voice-draft").value);await call("/api/research",{topic,consent:true});showKind(null);await refresh();statusText("Research requested.");}
- else if(k==="described"){const description=$("voice-draft").value.trim();await call("/api/build",{description,consent:true});showKind(null);await refresh();statusText("Project requested.");}
+ else if(k==="described"){const description=$("voice-draft").value.trim();await call("/api/build",{description,consent:true,...(buildMode==="multipage"?{mode:"multipage"}:{})});showKind(null);await refresh();statusText("Project requested.");}
  else{await call("/api/run",{kind:k,consent:true});await refresh();if(state?.runs[k]?.state!=="complete")statusText("Request received.")}
- }catch(e){statusText(e.message);if(k==="described"||k==="research-topic"){$("consent").checked=false;await refresh()}if(k==="chat"){$("consent").checked=false;if(e.status===403){historyChoice=false;historyMarker=null;$("include-history").checked=false}await refresh()}}finally{sending=false;updateSend()}};
-function tab(view){for(const n of ["preview","source","receipts"])$(n).classList.toggle("active",n===view);const work=selectedArtifact?.work;if(!work)return;const project=!!work.preview,isBrowser=selectedArtifact.kind==="browser";$("browser-image").hidden=view!=="preview"||!isBrowser;$("preview-shell").hidden=view!=="preview"||!project;$("frame").hidden=!project;$("document").hidden=view!=="preview"||project||isBrowser;$("receipt").hidden=view==="preview";
- if(view==="source")$("receipt").textContent=project?(selectedFile&&Object.hasOwn(work.project.files,selectedFile)?selectedFile+"\n"+"─".repeat(selectedFile.length)+"\n"+work.project.files[selectedFile]:Object.entries(work.project.files).map(([name,text])=>name+"\n"+"─".repeat(name.length)+"\n"+text).join("\n\n")):work.content;
- for(const el of $("file-list").querySelectorAll("button")){const active=view==="source"&&el.dataset.file===selectedFile;el.classList.toggle("active",active);el.setAttribute("aria-pressed",String(active))}
- 
- if(view==="receipts")$("receipt").textContent=project?JSON.stringify({manifest:work.manifest,...(work.model?{model:work.model,receipt:work.receipt}:{origin:"Prepared example"})},null,2):isBrowser?JSON.stringify({sha256:work.sha256,steps:work.steps,observed:work.observed,width:work.width,height:work.height},null,2):JSON.stringify({sha256:work.sha256,source_count:work.count,observed_at:new Date(work.observed*1000).toISOString(),coverage:work.coverage},null,2);
+ }catch(e){if(e.status===401){await refresh();statusText("Session ended. Previous work cleared from this screen.");return}statusText(e.message);if(k==="described"||k==="research-topic"){$("consent").checked=false;await refresh()}if(k==="chat"){$("consent").checked=false;if(e.status===403){historyChoice=false;historyMarker=null;$("include-history").checked=false}await refresh()}}finally{sending=false;updateSend()}};
+let artifactView="preview",previewSequence=0,previewTimer=null,sourceText="";
+function clearPreviewTimer(){if(previewTimer!==null)clearTimeout(previewTimer);previewTimer=null;}
+function setPreviewSize(size){
+ if(!["fit","phone"].includes(size))return;
+ $("preview-stage").dataset.size=size;
+ $("preview-fit").setAttribute("aria-pressed",String(size==="fit"));
+ $("preview-mobile").setAttribute("aria-pressed",String(size==="phone"));
 }
+function openStaticPreview(){
+ const work=selectedArtifact?.work,preview=work?.preview_pages&&Object.hasOwn(work.preview_pages,sitePage)?work.preview_pages[sitePage]:work?.preview,seq=++previewSequence;
+ clearPreviewTimer();$("frame").onload=null;$("preview-loading").hidden=true;
+ if(!preview){$("frame").removeAttribute("srcdoc");return}
+ $("preview-loading").textContent=dt("loading","Opening static preview…");$("preview-loading").hidden=false;
+ $("frame").onload=()=>{if(seq!==previewSequence)return;clearPreviewTimer();$("preview-loading").hidden=true};
+ $("frame").srcdoc=preview;
+ previewTimer=setTimeout(()=>{if(seq!==previewSequence)return;$("preview-loading").hidden=true;$("artifact-feedback").textContent=dt("loadUnavailable","Static preview load not confirmed. Inspect Source or reload.")},4000);
+}
+$("preview-fit").onclick=()=>setPreviewSize("fit");$("preview-mobile").onclick=()=>setPreviewSize("phone");$("preview-reload").onclick=()=>{if(artifactView==="preview"&&selectedArtifact?.work?.preview)openStaticPreview()};
+function renderDocument(value){
+ const root=$("document");root.replaceChildren();let list=null;
+ for(const raw of String(value||"").split("\n")){
+  if(!raw.trim()){list=null;continue}
+  const h=/^(#{1,3})\s+(.*)$/.exec(raw),bullet=/^[-*]\s+(.*)$/.exec(raw);
+  if(bullet){if(!list){list=document.createElement("ul");root.append(list)}const li=document.createElement("li");li.textContent=bullet[1];list.append(li);continue}
+  list=null;const el=document.createElement(h?"h"+h[1].length:"p");el.textContent=h?h[2]:raw;root.append(el)
+ }
+}
+function receiptFacts(work,kind){
+ const root=$("receipt-summary");root.replaceChildren();
+ const add=(label,value,hash=false)=>{if(value===undefined||value===null||value==="")return;const row=document.createElement("div"),key=document.createElement("small"),val=document.createElement("strong");key.textContent=label;val.textContent=String(value);if(hash)val.className="receipt-hash";row.append(key,val);root.append(row)};
+ if(work.preview){
+  add(dt("format","Format"),work.manifest?.format);add(locale===I18N.DEFAULT?"Files":t("files"),work.manifest?.files?.length);
+  add(dt("digest","Source digest"),work.manifest?.project_sha256,true);add(dt("deployment","Deployment"),work.manifest?.deployment);
+  add(dt("model","Model"),work.receipt?.model||work.model);add(dt("review","Source review"),work.manifest?.status);
+ }else if(kind==="browser"){
+  if(work.width&&work.height)add("Capture",work.width+" × "+work.height+" px");
+  add(dt("jpegDigest","JPEG SHA-256"),work.sha256,true);add(dt("source","Source"),work.observed);add(dt("steps","Steps"),work.steps?.length);
+ }else{
+  add(dt("sources","Sources"),work.count);add(dt("markdownDigest","Markdown SHA-256"),work.sha256,true);
+  if(Number.isFinite(work.observed))add(dt("observed","Observed"),new Date(work.observed*1000).toISOString());
+  add(dt("coverage","Coverage records"),work.coverage?.length);
+ }
+}
+function tab(view){
+ if(!["preview","source","receipts"].includes(view))return;
+ artifactView=view;for(const n of ["preview","source","receipts"]){$(n).classList.toggle("active",n===view);$(n).setAttribute("aria-pressed",String(n===view))}
+ const work=selectedArtifact?.work;if(!work)return;
+ const project=!!work.preview,isBrowser=selectedArtifact.kind==="browser";
+ $("browser-capture").hidden=$("browser-image").hidden=view!=="preview"||!isBrowser;
+ $("preview-shell").hidden=view!=="preview"||!project;$("frame").hidden=!project;
+ $("document").hidden=view!=="preview"||project||isBrowser;$("receipt").hidden=view==="preview";$("receipt-summary").hidden=view!=="receipts";
+ $("artifact-toolbar").hidden=view==="receipts"||(!project&&view!=="source");$("preview-controls").hidden=view!=="preview"||!project;
+ $("copy-artifact-source").hidden=view!=="source";$("artifact-feedback").textContent="";
+ $("site-page-picker").hidden=view!=="preview"||!work.preview_pages;
+ if(view==="preview"){$("artifact-path").textContent=project?(work.preview_pages?sitePage:work.manifest?.entry||"index.html"):"";if(work.preview_pages){$("site-page").value=sitePage;openStaticPreview()}}
+ if(view==="source"){
+  const files=work.project?.files||{};
+  const valid=project&&selectedFile&&Object.hasOwn(files,selectedFile);
+  sourceText=project?(valid?files[selectedFile]:Object.entries(files).map(([name,text])=>name+"\n"+"─".repeat(name.length)+"\n"+text).join("\n\n")):work.content||"";
+  $("receipt").textContent=valid?selectedFile+"\n"+"─".repeat(selectedFile.length)+"\n"+sourceText:sourceText|| (isBrowser?"This capture has no retained source text. Open Receipt for its observed steps and image digest.":"No retained source text.");
+  $("copy-artifact-source").hidden=!sourceText;
+  $("artifact-path").textContent=project?(valid?selectedFile:dt("allFiles","All source files")):(isBrowser?dt("plan","Captured plan"):dt("register","Research source register"));
+  $("copy-artifact-source").textContent=valid?dt("copyFile","Copy file"):dt("copySource","Copy source");
+ }
+ for(const el of $("file-list").querySelectorAll("button")){const active=view==="source"&&el.dataset.file===selectedFile;el.classList.toggle("active",active);el.setAttribute("aria-pressed",String(active))}
+ if(view==="receipts"){
+  receiptFacts(work,selectedArtifact.kind);
+  $("receipt").textContent=project?JSON.stringify({manifest:work.manifest,...(work.model?{model:work.model,receipt:work.receipt}:{origin:"Prepared example"})},null,2):isBrowser?JSON.stringify({sha256:work.sha256,steps:work.steps,observed:work.observed,width:work.width,height:work.height},null,2):JSON.stringify({sha256:work.sha256,source_count:work.count,observed_at:new Date(work.observed*1000).toISOString(),coverage:work.coverage},null,2);
+ }
+ $("receipt").scrollTop=0;$("document").scrollTop=0;
+}
+$("copy-artifact-source").onclick=async()=>{
+ const work=selectedArtifact,content=sourceText;if(!work||artifactView!=="source"||!content)return;
+ try{await navigator.clipboard.writeText(content);if(selectedArtifact===work&&artifactView==="source")$("artifact-feedback").textContent=dt("copied","Copied.")}
+ catch{if(selectedArtifact===work&&artifactView==="source")$("artifact-feedback").textContent=dt("clipboard","Clipboard unavailable. Use Download.")}
+};
 function renderFiles(work){
  selectedFile=null;$("file-list").replaceChildren();
  const files=work.preview&&work.project?.files?Object.keys(work.project.files):[];
- $("file-tree").hidden=!files.length;
- $("file-workspace").classList.toggle("with-files",!!files.length);
- for(const name of files){const b=document.createElement("button");b.dataset.file=name;b.textContent=name;b.setAttribute("aria-pressed","false");b.onclick=()=>{selectedFile=name;tab("source")};$("file-list").append(b)}
+ $("file-tree").hidden=!files.length;$("file-workspace").classList.toggle("with-files",!!files.length);
+ // Prefer the actual entry point, then style and script, without changing source bytes.
+ files.sort((a,b)=>a==="index.html"?-1:b==="index.html"?1:a==="style.css"?-1:b==="style.css"?1:a.localeCompare(b));
+ for(const name of files){
+  const b=document.createElement("button"),icon=document.createElement("span"),file=document.createElement("span"),size=document.createElement("span");
+  b.dataset.file=name;icon.className="file-symbol";icon.textContent=name.endsWith(".html")?"◇":name.endsWith(".css")?"#":"{}";icon.setAttribute("aria-hidden","true");
+  file.className="file-name";file.textContent=name;size.className="file-size";const bytes=new TextEncoder().encode(work.project.files[name]).length;size.textContent=bytes<1024?bytes+" B":(bytes/1024).toFixed(1)+" KB";size.setAttribute("aria-hidden","true");
+  b.setAttribute("aria-label",name);b.setAttribute("aria-pressed","false");b.append(icon,file,size);b.onclick=()=>{selectedFile=name;if(work.preview_pages&&Object.hasOwn(work.preview_pages,name)){sitePage=name;$("site-page").value=name}tab("source")};$("file-list").append(b)
+ }
 }
-function showArtifact(work,kind,label,download){renderFiles(work);$("fixed-example").hidden=kind!=="sample"||!modelEnabled||!buildAvailable||!!state?.runs?.build;serviceOpen=false;browserOpen=false;homeOpen=false;$("browser-workspace").hidden=true;$("workspace-home").classList.remove("active");$("service-panel").hidden=true;$("service-tab").classList.remove("active");selectedArtifact={work,kind};for(const id of ["sample","live-research","live-build","live-browser"])$(id).classList.toggle("active",id===(kind==="sample"?"sample":"live-"+kind));$("work").hidden=false;$("empty").hidden=true;$("title").textContent=work.title||work.manifest?.title;$("label").textContent=label;$("download").href=download;$("download").setAttribute("download","");$("filetype").textContent=kind==="browser"?"JPEG · actual capture":work.preview?"3 files · ZIP":"Markdown";$("frame").srcdoc=work.preview||"";$("document").textContent=work.content||"";if(kind==="browser")$("browser-image").src="/api/browser.jpg";else $("browser-image").removeAttribute("src");$("artifact-footer").textContent=kind==="browser"?"Owned offline fixture · no external writes":work.preview?"Static preview · Scripts disabled":"Source register · Review primary sources";tab("preview")}
-async function openArtifact(k,showMobile){try{if(k==="sample"){if(!sample){sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining)}showArtifact(sample,k,"Prepared example · Not model-generated","/api/sample.zip")}else{const r=state?.runs[k];if(r?.state!=="complete")return;showArtifact(r.result,k,k==="research"?"Live retrieval · "+r.result.count+" public sources":k==="browser"?"Actual local browser capture · Offline fixture":r.result.manifest?.generation?"Model-designed · Compiled static source":r.result.receipt?.provider==="Meta Model API"?"Model-built · Muse Spark 1.3":"Model-built · $0 reported cost",k==="research"?"/api/research.md":k==="browser"?"/api/browser.jpg":"/api/build.zip")}if(showMobile)setView("work")}catch(e){statusText(e.message)}}
+function renderSitePages(work,kind){
+ sitePage="index.html";$("site-page").replaceChildren();$("site-page-picker").hidden=!work.preview_pages;$("open-built-site").hidden=!work.preview_pages;if(work.preview_pages&&kind==="build")$("open-built-site").setAttribute("href","/api/site/index.html");else $("open-built-site").removeAttribute("href");
+ for(const page of work.manifest?.pages||[]){if(!work.preview_pages||!Object.hasOwn(work.preview_pages,page.path))continue;const opt=document.createElement("option");opt.value=page.path;opt.textContent=page.label;$("site-page").append(opt)}
+ $("site-page").value=sitePage;
+}
+$("site-page").onchange=()=>{const work=selectedArtifact?.work,path=$("site-page").value;if(work?.preview_pages&&Object.hasOwn(work.preview_pages,path)){sitePage=path;tab("preview")}};
+function showArtifact(work,kind,label,download){
+ renderFiles(work);renderSitePages(work,kind);$("fixed-example").hidden=kind!=="sample"||!modelEnabled||!buildAvailable||!!state?.runs?.build;
+ serviceOpen=false;browserOpen=false;homeOpen=false;$("browser-workspace").hidden=true;$("workspace-home").classList.remove("active");$("service-panel").hidden=true;$("service-tab").classList.remove("active");
+ selectedArtifact={work,kind};
+ for(const id of ["sample","live-research","live-build","live-browser"])$(id).classList.toggle("active",id===(kind==="sample"?"sample":"live-"+kind));
+ $("work").hidden=false;$("empty").hidden=true;$("title").textContent=work.title||work.manifest?.title;$("label").textContent=label;
+ $("artifact-type").textContent=kind==="sample"?dt("example","Prepared example"):kind==="browser"?dt("capture","Browser capture"):work.preview?dt("project","Project deliverable"):dt("research","Research deliverable");
+ $("download").href=download;$("download").setAttribute("download","");$("download-label").textContent=kind==="browser"?"JPEG":work.preview?dt("download","Download ZIP"):"Markdown";
+ $("filetype").textContent=kind==="browser"?"JPEG · actual capture":work.preview?Object.keys(work.project.files).length+" files · ZIP":"Markdown";
+ renderDocument(work.content);if(kind==="browser"){$("browser-image").src="/api/browser.jpg";$("browser-capture-meta").textContent=work.width&&work.height?work.width+" × "+work.height+" px · "+dt("actualCapture","actual offline capture"):dt("actualCapture","Actual offline capture")}else{$("browser-image").removeAttribute("src");$("browser-capture-meta").textContent=""}
+ $("artifact-footer").textContent=kind==="browser"?dt("browserFooter","Owned offline fixture · no external writes"):work.preview?dt("previewFooter","Static preview · Scripts disabled"):dt("researchFooter","Source register · Review primary sources");
+ setPreviewSize("fit");tab("preview");if(!work.preview_pages)openStaticPreview();
+}
+async function openArtifact(k,showMobile){try{if(k==="sample"){if(!sample){sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining);if(!session)applyLanes(sample.lanes)}showArtifact(sample,k,"Prepared example · Not model-generated","/api/sample.zip")}else{const r=state?.runs[k];if(r?.state!=="complete")return;showArtifact(r.result,k,k==="research"?"Live retrieval · "+r.result.count+" public sources":k==="browser"?"Actual local browser capture · Offline fixture":r.result.manifest?.generation?"Model-designed · Compiled static source":r.result.receipt?.provider==="Meta Model API"?"Model-built · Muse Spark 1.3":"Model-built · $0 reported cost",k==="research"?"/api/research.md":k==="browser"?"/api/browser.jpg":"/api/build.zip")}if(showMobile)setView("work")}catch(e){statusText(e.message)}}
 $("sample").onclick=()=>openArtifact("sample",true);$("live-research").onclick=()=>openArtifact("research",true);$("live-build").onclick=()=>openArtifact("build",true);$("live-browser").onclick=()=>{
  if(state?.runs?.browser?.state==="complete")openArtifact("browser",true);else showBrowserWorkspace();
 };
@@ -83,13 +254,13 @@ const workNames={research:"Research paper sources",build:"Daily focus dashboard"
 const phases={pending:"Queued",running:"In progress",complete:"Ready",unavailable:"Unavailable",interrupted:"Interrupted"};
 function renderWorkHome(){
  const runs=Object.entries(state?.runs||{}).filter(([k])=>Object.hasOwn(workNames,k));
- $("work-count").textContent=runs.length+" "+(runs.length===1?"item":"items");
+ $("work-count").textContent=locale===I18N.DEFAULT?runs.length+" "+(runs.length===1?"item":"items"):new Intl.NumberFormat(locale).format(runs.length);
  $("work-empty").hidden=runs.length>0;
  $("work-list").replaceChildren();
  for(const [kind,run] of runs){
   const card=document.createElement("button");card.className="work-row";card.disabled=run.state!=="complete";
   const info=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("small"),badge=document.createElement("span");
-  title.textContent=kind==="build"&&run.state==="complete"?(run.result.project?.title||run.result.title||"Static project"):kind==="build"&&state?.build_request?.mode==="described"?"Your project":kind==="research"&&state?.research_request?.mode==="described"?state.research_request.topic:workNames[kind];detail.textContent=run.state==="complete"?(kind==="research"?(run.result.count+" sources · Markdown"):kind==="browser"?"Actual Chromium capture · JPEG":"Project files · ZIP"):(phases[run.state]||"Unavailable");
+  title.textContent=kind==="build"&&run.state==="complete"?(run.result.project?.title||run.result.title||"Static project"):kind==="build"&&["described","multipage"].includes(state?.build_request?.mode)?"Your project":kind==="research"&&state?.research_request?.mode==="described"?state.research_request.topic:workNames[kind];detail.textContent=run.state==="complete"?(kind==="research"?(run.result.count+" sources · Markdown"):kind==="browser"?"Actual Chromium capture · JPEG":"Project files · ZIP"):(phases[run.state]||"Unavailable");
   badge.textContent=phases[run.state]||"Unavailable";badge.className="work-phase "+run.state;
   info.append(title,detail);card.append(info,badge);card.onclick=()=>openArtifact(kind,true);$("work-list").append(card);
  }
@@ -102,8 +273,8 @@ function showWorkHome(){
 $("workspace-home").onclick=()=>{showWorkHome();setView("work")};
 function renderBrowserWorkspace(){
  const run=state?.runs?.browser;
- $("browser-state").textContent=run?phases[run.state]||"Unavailable":browserEnabled?"Ready":"Unavailable";
- $("browser-prepare").disabled=!!run||!browserEnabled;
+ $("browser-state").textContent=run?phases[run.state]||"Unavailable":laneReason("browser")|| (browserEnabled?"Ready":"Unavailable");
+ $("browser-prepare").disabled=!!run||!browserEnabled||!!laneReason("browser");
 }
 function showBrowserWorkspace(){
  if(state?.runs?.browser?.state==="complete"){openArtifact("browser",true);return}
@@ -131,7 +302,7 @@ const TASK_WORDS=new Map([
  ["browser","browser"],["use the browser","browser"],["open the browser","browser"],["create a reading plan","browser"],["create a reading plan in the local notes browser","browser"],
  ["build","build"],["build a project","build"],["build a daily focus dashboard","build"],["create a dashboard","build"]]);
 const stopAudio=()=>conversationVoice.interrupt();
-function speakLocal(text){conversationVoice.interrupt();conversationVoice.speakLocal(text)}
+function speakLocal(text){if(hfActive())handsfree.stop("Conversation stopped for manual playback.");conversationVoice.interrupt();conversationVoice.speakLocal(text)}
 function visibleAnswer(){
  const pane=$("chat-panel").getBoundingClientRect(),items=[...$("messages").querySelectorAll("[data-readable='yes']")].reverse();
  for(const item of items){const r=item.getBoundingClientRect();if(r.width&&r.height&&r.bottom>Math.max(0,pane.top)&&r.top<Math.min(innerHeight,pane.bottom)&&r.right>0&&r.left<innerWidth)return item.textContent}return null
@@ -151,9 +322,10 @@ async function applyLocal(intent){
 }
 function researchTopic(raw){return raw.trim().replace(/^research(?: topic)?[ :]+/i,"").trim()}
 function describedResearchIntent(raw){return /^research(?: topic)?[ :]+[\p{L}\p{N}]/iu.test(raw.trim())&& !/\?$/.test(raw.trim())&& !/^research a topic[.!]?$/i.test(raw.trim())}
-function describedBuildIntent(raw){return /^build (?:a |an )?static (?:website|app|page)\b[ \t]+\S/i.test(raw.trim())}
+function multipageIntent(raw){return /^build (?:a |an )?(?:full|multi[- ]page|multipage) (?:static )?(?:website|site)\b[ \t]+\S/i.test(raw.trim())}
+function describedBuildIntent(raw){return multipageIntent(raw)||/^build (?:a |an )?static (?:website|app|page)\b[ \t]+\S/i.test(raw.trim())}
 function reviewDraft(explicit=false){
- if(activeSpeech)return;
+ if(activeSpeech||hfActive())return;
  const raw=$("voice-draft").value,v=raw.trim().toLowerCase().replace(/[.!?]+$/,"").replace(/\s+/g," ");
  if(explicit&&!draftFinalized){showKind(null,true);$("voice-status").textContent="Continue or edit the draft first.";return}
  if(explicit&&localIntent){const intent=localIntent;localIntent=null;applyLocal(intent);return}
@@ -171,12 +343,12 @@ function reviewDraft(explicit=false){
  $("clear").hidden=!$("voice-draft").value&&!k;
  $("voice-status").textContent=k?"Task selected. Review and send.":v?"Review draft or send as chat.":"Talk or choose a tool";
 }
-$("voice-draft").oninput=()=>{draftFinalized=true;showKind(selectedKind==="research-topic"||describedResearchIntent($("voice-draft").value)?"research-topic":selectedKind==="described"||describedBuildIntent($("voice-draft").value)?"described":$("voice-draft").value.trim()?"chat":null,true);$("review-draft").hidden=!$("voice-draft").value;$("voice-status").textContent="Review your draft."};
+$("voice-draft").oninput=()=>{if(hfActive())handsfree.stop("Transcript edited. Review and send manually.");draftFinalized=true;if(multipageIntent($("voice-draft").value))buildMode="multipage";showKind(selectedKind==="research-topic"||describedResearchIntent($("voice-draft").value)?"research-topic":selectedKind==="described"||describedBuildIntent($("voice-draft").value)?"described":$("voice-draft").value.trim()?"chat":null,true);$("review-draft").hidden=!$("voice-draft").value;$("voice-status").textContent="Review your draft."};
 $("voice-draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();reviewDraft(true)}};
 $("review-draft").onclick=()=>reviewDraft(true);
-$("workspace-voice").onclick=()=>{setView("chat");if(voiceEnabled&&voiceAvailable&&recordedModule&&!$("record").disabled)$("record").click();else $("voice").click()};
+$("workspace-voice").onclick=()=>{if(hfActive())handsfree.stop("Conversation stopped for manual voice.");setView("chat");if(voiceEnabled&&voiceAvailable&&recordedModule&&!$("record").disabled)$("record").click();else $("voice").click()};
 $("voice").onclick=()=>{
- const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(hfActive())return;const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(activeSpeech){activeSpeech.stop();return}
  if(recordingState==="requesting"||recordingState==="recording"||recordedClip||transcribing){$("voice-status").textContent="Finish or discard your recording first.";return}
  if(!Speech||!window.PocketVoiceTurn||!window.PhantomVoiceDraft){$("voice-status").textContent=voiceEnabled?"Browser dictation unavailable. Use Voice recording.":"Voice unavailable. Type a task.";return}
@@ -184,10 +356,10 @@ $("voice").onclick=()=>{
  stopAudio();draftFinalized=false;const prior=selectedKind===null||selectedKind==="chat"?$("voice-draft").value.trim():"";showKind(null,true);$("voice-draft").value=prior;
  const combined=(text)=>[prior,text].filter(Boolean).join(" ").slice(0,4096);
  const rec=new Speech(),draft=window.PhantomVoiceDraft.createVoiceDraft(window.PocketVoiceTurn),started=Date.now();
- rec.lang=navigator.language||"en-US";rec.interimResults=true;rec.continuous=true;
+ rec.lang=locale;rec.interimResults=true;rec.continuous=true;
  let timer=null,stopping=false,closed=false,cancelled=false;
  const clear=()=>{if(timer!==null)clearInterval(timer);timer=null};
- const release=()=>{clear();if(activeSpeech===control){activeSpeech=null;$("voice").classList.remove("recording");$("voice").textContent=voiceEnabled?"Dictate":"◉ Voice";$("voice-draft").readOnly=false;updateSend()}};
+ const release=()=>{clear();if(activeSpeech===control){activeSpeech=null;$("voice").classList.remove("recording");$("voice").textContent=voiceEnabled?t("dictate"):"◉ "+t("voice");$("voice-draft").readOnly=false;updateSend()}};
  function finish(){
   if(closed)return;closed=true;release();
   if(cancelled){draft.cancel();return}
@@ -202,19 +374,19 @@ $("voice").onclick=()=>{
  rec.onspeechend=()=>{if(!closed)draft.speech(false)};
  rec.onresult=e=>{if(closed||cancelled)return;draft.results(e.results);$("voice-draft").value=combined(draft.transcript());$("clear").hidden=false};
  rec.onend=finish;rec.onerror=()=>{if(cancelled)return;finish();$("voice-status").textContent="Voice ended. Review your draft."};
- try{rec.start();$("voice").textContent="■ Finish voice";$("voice").classList.add("recording");$("voice-status").textContent="Listening through pauses…";timer=setInterval(()=>{if(closed)return;const d=draft.decision();if(d.end||Date.now()-started>=60000)control.stop()},150)}catch(_){control.abort();$("voice-status").textContent="Could not start microphone."}
+ try{rec.start();$("voice").textContent=locale===I18N.DEFAULT?"■ Finish voice":"■ "+t("stop");$("voice").classList.add("recording");$("voice-status").textContent="Listening through pauses…";timer=setInterval(()=>{if(closed)return;const d=draft.decision();if(d.end||Date.now()-started>=60000)control.stop()},150)}catch(_){control.abort();$("voice-status").textContent="Could not start microphone."}
 };
 /* Recorded fallback: microphone starts on click; a prepared clip never
    uploads until separate review + explicit transcription confirmation. */
 function updateRecordingUi(){
  $("record").hidden=!voiceEnabled;
  const active=recordingState==="requesting"||recordingState==="recording";
- $("record").textContent=active?"■ Stop":"◉ Voice";if(!activeSpeech)$("voice").textContent=voiceEnabled?"Dictate":"◉ Voice";
+ $("record").textContent=active?"■ "+t("stop"):"◉ "+t("voice");if(!activeSpeech)$("voice").textContent=voiceEnabled?t("dictate"):"◉ "+t("voice");
  $("record").setAttribute("aria-label",active?"Stop recording":"Start voice recording");
- $("record").disabled=transcribing||!recordedModule||(!active&&(!voiceAvailable||!voiceRemaining||!!recordedClip||recordingState==="ready"));$("record").title=active?"Stop recording":voiceRemaining+" recordings left";$("voice-draft").readOnly=active||!!recordedClip||transcribing||!!activeSpeech;
+ $("record").disabled=hfActive()||transcribing||!recordedModule||(!active&&(!voiceAvailable||!voiceRemaining||!!recordedClip||recordingState==="ready"));$("record").title=active?"Stop recording":voiceRemaining+" recordings left";$("voice-draft").readOnly=active||!!recordedClip||transcribing||!!activeSpeech||(hfActive()&&handsfree.phase()!=="review");
  $("record-review").hidden=!recordedClip&&!transcribing;
  $("record-consent").disabled=transcribing;
- $("record-cancel").disabled=false;$("record-cancel").textContent=transcribing?"Cancel waiting":"Discard";$("record-cancel").setAttribute("aria-label",transcribing?"Cancel local transcription wait":"Discard recording");
+ $("record-cancel").disabled=false;$("record-cancel").textContent=transcribing?"Cancel waiting":t("discard");$("record-cancel").setAttribute("aria-label",transcribing?"Cancel local transcription wait":"Discard recording");
  $("transcribe").disabled=transcribing||!recordedClip||!$("record-consent").checked;
  $("record-duration").textContent=transcribing?"Transcribing reviewed clip…":recordedClip?Math.max(.1,recordedClip.durationSeconds).toFixed(1)+"s recorded locally · "+voiceRemaining+" left":"";
  updateSend();
@@ -231,7 +403,7 @@ async function captureReady(){
 $("record-consent").onchange=updateRecordingUi;
 $("record-cancel").onclick=()=>{const waiting=transcribing;discardRecording();$("voice-status").textContent=waiting?"Stopped waiting. Meta may have received the clip; no automatic retry.":"Recording discarded."};
 $("record").onclick=()=>{
- if(!recorder||transcribing)return;
+ if(hfActive()||!recorder||transcribing)return;
  if(recordingState==="requesting"||recordingState==="recording"){void captureReady();return}
  if(recordedClip||!voiceAvailable||!voiceRemaining)return;
  if(activeSpeech)activeSpeech.abort();stopAudio();recordGeneration++;showKind(null);draftFinalized=false;
@@ -239,7 +411,7 @@ $("record").onclick=()=>{
  void recorder.start().catch(()=>{});
 };
 $("transcribe").onclick=async()=>{
- if(!recordedClip||!$("record-consent").checked||transcribing||!voiceAvailable)return;
+ if(hfActive()||!recordedClip||!$("record-consent").checked||transcribing||!voiceAvailable)return;
  const op=conversationVoice.beginClip(true);if(!op)return;$("clip-preview").pause();const clip=recordedClip;transcribing=true;updateRecordingUi();
  try{
   if(!session){await call("/api/session",{});if(!conversationVoice.currentClip(op))return;session=true}
@@ -261,7 +433,60 @@ import("/judge-recorded-voice.js").then(module=>{
   else if(s.state==="requesting")$("voice-status").textContent="Waiting for microphone…";
   else if(s.state==="error")$("voice-status").textContent=s.message||"Recording unavailable.";
   updateRecordingUi();
- }});updateRecordingUi();
+ }});installHandsfree(module);updateRecordingUi();
 }).catch(()=>{$("record").disabled=true});
-window.addEventListener("pagehide",()=>{historyChoice=false;historyMarker=null;if(activeSpeech)activeSpeech.abort();discardRecording();conversationVoice.reset();$("spoken-replies").checked=false});
-(async()=>{showKind(null);showWorkHome();try{sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining)}catch(e){statusText(e.message)}await refresh()})();
+$("locale-picker").onchange=()=>{
+ const id=$("locale-picker").value;if(!I18N.valid(id)||hfActive()||activeSpeech||recordingState==="recording"||recordingState==="requesting"||transcribing||sending){$("locale-picker").value=locale;return}
+ locale=id;localeExplicit=true;I18N.save(localeStorage,id);conversationVoice.interrupt();applyLocale();
+ const kind=selectedKind;showKind(kind,true);$("review-draft").hidden=!$("voice-draft").value;
+ setModel(modelEnabled,buildProvider,buildAvailable);setBrowser(browserEnabled);setChat(chatEnabled,chatAvailable,chatRemaining);updateRecordingUi();
+ if(state)renderConversation();renderWorkHome();if(browserOpen)renderBrowserWorkspace();
+ if(selectedArtifact&&!$("work").hidden){const {work,kind}=selectedArtifact;
+ $("artifact-type").textContent=kind==="sample"?dt("example","Prepared example"):kind==="browser"?dt("capture","Browser capture"):work.preview?dt("project","Project deliverable"):dt("research","Research deliverable");
+ $("download-label").textContent=kind==="browser"?"JPEG":work.preview?dt("download","Download ZIP"):"Markdown";
+ $("artifact-footer").textContent=kind==="browser"?dt("browserFooter","Owned offline fixture · no external writes"):work.preview?dt("previewFooter","Static preview · Scripts disabled"):dt("researchFooter","Source register · Review primary sources");
+ tab(artifactView)}
+};
+window.addEventListener("pagehide",()=>{if(hfActive())handsfree.stop("Page closed.");historyChoice=false;historyMarker=null;if(activeSpeech)activeSpeech.abort();discardRecording();conversationVoice.reset();$("spoken-replies").checked=false});
+// The new mode uses the already-admitted same-origin voice/chat routes only.
+function hfBaseReady(){return !!(handsfree&&!laneReason("voice")&&!laneReason("chat")&&voiceEnabled&&voiceAvailable&&voiceRemaining>0&&chatEnabled&&chatAvailable&&chatRemaining>0&&!activeSpeech&&!recordedClip&&!transcribing&&!sending&&recordingState!=="requesting"&&recordingState!=="recording"&&!(state?.chat_turns||[]).some(t=>t.state==="pending"||t.state==="running"))}
+function syncHandsfreeUi(){const active=hfActive(),toggle=$("handsfree-toggle");toggle.disabled=!active&&(!hfBaseReady()||!!$("voice-draft").value.trim()||!!selectedKind);toggle.setAttribute("aria-pressed",String(active));toggle.title=active?"Stop conversation":hfBaseReady()?"Start hands-free conversation":"Voice or chat allowance unavailable";$("voice").disabled=active;$("spoken-replies").disabled=active;$("review-draft").disabled=active;$("locale-picker").disabled=active;$("record").disabled=active||transcribing||!recordedModule||(!["requesting","recording"].includes(recordingState)&&(!voiceAvailable||!voiceRemaining||!!recordedClip||recordingState==="ready"));if(active)$("voice-draft").readOnly=handsfree.phase()!=="review";}
+function resetHfConsent(){$("handsfree-audio-consent").checked=false;$("handsfree-chat-consent").checked=false;$("handsfree-history-consent").checked=false;$("handsfree-start").disabled=true}
+function hfHold(text){
+ if(new TextEncoder().encode(text).length>240)return "Long transcript saved as a draft. Review and send manually.";
+ if(window.PocketVoiceTurn?.isLinguisticallyIncomplete(text))return "Incomplete thought. Continue or edit the transcript before sending.";
+ const v=text.trim().toLowerCase().replace(/[.!?]+$/,"");
+ const local=window.PhantomVoiceWorkspace?.interpret(text,voiceContext());
+ if(local||TASK_WORDS.has(v)||describedResearchIntent(text)||describedBuildIntent(text)||/\b(?:publish|deploy|buy|sell|pay|payment|send|transfer|swap|wallet|sign|approve|delete|remove|book|order|email|post|research|build|browse|launch|run|install|execute|purchase|cancel|trade)\b/i.test(text))return "Request saved as a draft. Review before any work, service or external action.";
+ return null;
+}
+const hfId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+async function hfJson(path,opts){const r=await fetch(path,opts);const data=await r.json();if(!r.ok)throw Error(data.error||"Request unavailable");return data}
+async function hfReadState({signal,current},allowNew=false){
+ if(!session){if(!allowNew||hfScope)throw Error("Session unavailable");const created=await hfJson("/api/session",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}",signal});if(!current())throw Error("Cancelled");if(created?.identity?.kind!=="guest"||created.identity.account_authenticated!==false||created.identity.owner_authority!==false)throw Error("Guest scope not verified");session=true}
+ const fresh=await hfJson("/api/state",{signal});if(!current())throw Error("Cancelled");
+ if(fresh?.identity?.kind!=="guest"||fresh.identity.account_authenticated!==false||fresh.identity.owner_authority!==false||typeof fresh.history_scope!=="string"||!/^[a-f0-9]{64}$/.test(fresh.history_scope)||hfScope&&hfScope!==fresh.history_scope)throw Error("Guest scope changed");hfScope=fresh.history_scope;return fresh;
+}
+function installHandsfree(pcm){
+ handsfree=window.PhantomHandsfree.createHandsfree({pcm,newId:hfId,refresh,
+ canListen:()=>voiceEnabled&&voiceAvailable&&voiceRemaining>0,canChat:()=>chatEnabled&&chatAvailable&&chatRemaining>0,
+ holdDraft:hfHold,draftMatches:text=>$("voice-draft").value===text,
+ showDraft:text=>{draftFinalized=true;$("voice-draft").value=text;showKind(describedResearchIntent(text)?"research-topic":describedBuildIntent(text)?"described":"chat",true);$("review-draft").hidden=false;$("clear").hidden=false;},
+ clearDraft:text=>{if($("voice-draft").value===text)showKind(null)},
+ transcribe:async(blob,op)=>{const fresh=await hfReadState(op,true);if(!op.current()||!fresh.recorded_voice_available||fresh.recorded_voice_remaining<1)throw Error("Recording allowance unavailable");return hfJson("/api/voice",{method:"POST",headers:{"Content-Type":"audio/wav","X-Phantom-Voice-Consent":"yes","X-Phantom-Voice-Request":hfId()},body:blob,signal:op.signal})},
+ sendChat:async({requestId,text,history,signal,current})=>{const fresh=await hfReadState({signal,current});if(!current()||!fresh.chat_available||fresh.chat_remaining<1||hfHold(text)||$("voice-draft").value!==text)throw Error("Transcript review required");return hfJson("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:requestId,text,include_history:history,consent:true,...(localeExplicit?{locale}:{}),...(history?{history_scope:hfScope}:{})}),signal})},
+ speak:text=>conversationVoice.speakLocal(text),stopSpeech:()=>conversationVoice.interrupt(),
+ onState:({phase,detail,remaining,active})=>{$("handsfree-bar").hidden=!active&&!detail;$("handsfree-bar").dataset.phase=phase;$("handsfree-status").textContent=detail+(active&&remaining>=0?` · ${remaining} clips left`:"");$("handsfree-stop").hidden=!active;$("handsfree-edit").hidden=phase!=="review";$("handsfree-interrupt").hidden=phase!=="speaking";if(!active){hfScope=null;resetHfConsent();if(!clearingSession)void refresh()}updateRecordingUi();}
+ });
+ syncHandsfreeUi();
+}
+$("handsfree-toggle").onclick=()=>{if(hfActive()){handsfree.stop("Conversation stopped. Already submitted provider work may finish as text.");return}if(!hfBaseReady()||$("voice-draft").value.trim()||selectedKind)return;resetHfConsent();$("handsfree-dialog").showModal()};
+$("handsfree-dialog").addEventListener("close",resetHfConsent);
+for(const id of ["handsfree-audio-consent","handsfree-chat-consent"])$(id).onchange=()=>{$("handsfree-start").disabled=!($("handsfree-audio-consent").checked&&$("handsfree-chat-consent").checked)};
+$("handsfree-start").onclick=()=>{if(!hfBaseReady())return;const audioConsent=$("handsfree-audio-consent").checked,chatConsent=$("handsfree-chat-consent").checked,historyConsent=$("handsfree-history-consent").checked;if(!audioConsent||!chatConsent)return;hfScope=session?state?.history_scope||null:null;conversationVoice.interrupt();$("handsfree-dialog").close();void handsfree.start({audioConsent,chatConsent,historyConsent,clipBudget:Math.min(voiceRemaining,chatRemaining)}).then(ok=>{if(!ok&&!hfActive()&&$("handsfree-bar").hidden){$("handsfree-bar").hidden=false;$("handsfree-status").textContent="Microphone or consent unavailable. Use manual voice or type."}})};
+$("handsfree-stop").onclick=()=>{handsfree?.stop("Conversation stopped. Already submitted provider work cannot be recalled.")};
+$("handsfree-edit").onclick=()=>{handsfree?.stop("Review or edit the transcript, then explicitly send.");$("voice-draft").focus()};
+$("handsfree-interrupt").onclick=()=>handsfree?.interrupt();
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&hfActive())handsfree.stop("Conversation stopped while the page was hidden.")});
+
+(async()=>{showKind(null);showWorkHome();try{sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining);applyLanes(sample.lanes)}catch(e){statusText(e.message)}await refresh()})();

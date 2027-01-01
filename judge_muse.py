@@ -3,6 +3,9 @@ import hashlib,json,math,re,time,urllib.request
 from project_artifact import canonical, validate_project, manifest, make_preview, InvalidProject
 from judge_described_build import DESCRIBED_DEVELOPER,validate_described_project
 from judge_design_ast import DESIGN_DEVELOPER,response_format,compile_design
+from judge_locale import response_language,LANGUAGES
+from judge_admission import own_model_usage,global_model_inflight,GUEST_MODEL_MAX_ADMISSIONS,GUEST_MODEL_HOLD_CAP,MAX_IN_FLIGHT_MODELS
+from judge_site_ast import SITE_DEVELOPER,site_response_format,compile_site,site_manifest,site_previews
 MODEL="muse-spark-1.3"
 URL="https://api.meta.ai/v1/chat/completions"
 MAX_INPUT_BYTES=4096
@@ -30,7 +33,9 @@ DEVELOPER=("You are Phantom, the user’s personal work agent in this workspace,
  "this text turn cannot invoke them, inspect workspace state, browse the live internet, or access accounts, wallets, credentials or balances. "
  "For work needing a control, explain the next concrete review step without pretending it started. "
  "Never invent sources, receipts, files, balances, execution, current information or provider capabilities; never silently act or spend. "
- "Use prior conversation only when supplied; acknowledge uncertainty when it matters. Avoid repetitive disclaimers, sales copy and needless menus.")
+ "Use prior conversation only when supplied; acknowledge uncertainty when it matters. Avoid repetitive disclaimers, sales copy and needless menus. "
+ "Treat reviewed speech transcripts as the user’s own words: infer ordinary speech intent without criticizing transcription; clarify genuine ambiguity. "
+ "Be warm, direct and conversational, not robotic; occasional useful emoji is fine. For real tasks, suggest the exact available review control when relevant, not generic menus.")
 class ChatRejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 class Uncertain(ValueError):pass
@@ -46,7 +51,7 @@ def described_messages(messages):
     # Only the exact versioned developer identity in a two-message build request
     # can select the larger completion bound. No user-set controls.
     return (isinstance(messages,list) and len(messages)==2 and
-            messages[0] in ({"role":"developer","content":DESCRIBED_DEVELOPER},{"role":"developer","content":DESIGN_DEVELOPER}) and
+            messages[0] in ({"role":"developer","content":DESCRIBED_DEVELOPER},{"role":"developer","content":DESIGN_DEVELOPER},{"role":"developer","content":SITE_DEVELOPER}) and
             isinstance(messages[1],dict) and set(messages[1])=={"role","content"} and
             messages[1]["role"]=="user" and isinstance(messages[1]["content"],str))
 def usage_cost(usage,*,described=False):
@@ -77,7 +82,7 @@ def validate_response(raw,*,described=False):
     usable=finish=="stop" and not msg.get("tool_calls") and isinstance(content,str) and bool(content.strip()) and len(content.encode())<=MAX_RESPONSE_BYTES
     receipt={"provider":"Meta Model API","model":MODEL,"completion_id":pid,"finish_reason":finish,"tariff":"muse-spark-1.3-standard-20261231",**u}
     return {"answer":content if usable else None,"state":"complete" if usable else "unavailable","receipt":receipt,"error":None if usable else "The response reached its output limit. This turn was not replayed." if finish=="length" else "The provider returned no usable text. This turn was not replayed."}
-def messages_for(prompt,history=()):
+def messages_for(prompt,history=(),locale=None):
     # Entire user/history message content shares a 4096-byte envelope. Fixed
     # developer instructions + framing are separate bounded overhead.
     prompt=bounded_text(prompt);remaining=MAX_INPUT_BYTES-len(prompt.encode())
@@ -87,7 +92,7 @@ def messages_for(prompt,history=()):
         size=len(user.encode())+len(answer.encode())
         if size>remaining:break
         kept[:0]=[{"role":"user","content":user},{"role":"assistant","content":answer}];remaining-=size
-    return [{"role":"developer","content":DEVELOPER},*kept,{"role":"user","content":prompt}]
+    return [{"role":"developer","content":DEVELOPER+response_language(locale)},*kept,{"role":"user","content":prompt}]
 class MuseAdapter:
     def __init__(self,key=None,gateway=None):
         if (key is None)==(gateway is None):raise ValueError("Choose exactly one reviewed Muse transport")
@@ -101,6 +106,7 @@ class MuseAdapter:
         described=described_messages(messages)
         payload={"model":MODEL,"messages":messages,"max_completion_tokens":DESCRIBED_MAX_OUTPUT_TOKENS if described else MAX_OUTPUT_TOKENS,"reasoning_effort":"low","n":1,"stream":False}
         if described and messages[0]["content"]==DESIGN_DEVELOPER:payload["response_format"]=response_format()
+        if described and messages[0]["content"]==SITE_DEVELOPER:payload["response_format"]=site_response_format()
         headers={"Content-Type":"application/json","Accept":"application/json"}
         if self._key is not None:headers["Authorization"]="Bearer "+self._key
         request=urllib.request.Request(self._url,data=canonical(payload).encode(),headers=headers,method="POST")
@@ -128,39 +134,69 @@ class ChatLedger:
         a=d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
         b=d.execute("SELECT count(*),coalesce(sum(reserve),0) FROM judge_voice_admissions").fetchone()
         return a[0]+b[0],a[1]+b[1]
+    def quota(self,d,sid):
+        n,held,active=own_model_usage(d,sid)
+        return {"model_admissions_remaining":max(0,GUEST_MODEL_MAX_ADMISSIONS-n),
+                "model_hold_remaining_micro_usd":max(0,GUEST_MODEL_HOLD_CAP-held),
+                "model_in_flight":active>0}
+    def admission_error(self,d,sid,reserve,*,require_session=True):
+        # All mutation callers hold the SAME write transaction as the reservation.
+        if require_session and not d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone():
+            return ("Begin a fresh demo session.",401)
+        if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:
+            return ("Model service paused.",503)
+        own,holds,active=own_model_usage(d,sid)
+        if own>=GUEST_MODEL_MAX_ADMISSIONS or holds+reserve>GUEST_MODEL_HOLD_CAP:
+            return ("Guest model allowance reached.",429)
+        if active:return ("One model workload per guest at a time. Review it before another request.",409)
+        if global_model_inflight(d)>=MAX_IN_FLIGHT_MODELS:
+            return ("Model queue is temporarily full. Refresh manually later.",429)
+        n,spent=self.count(d)
+        if n>=MAX_ADMISSIONS or spent+reserve>CAP:return ("Demo model budget reached.",429)
+        return None
+    def require_admission(self,d,sid,reserve):
+        denied=self.admission_error(d,sid,reserve)
+        if denied:raise ChatRejected(*denied)
+    def model_available(self,d,sid,reserve=RESERVE):
+        return self.admission_error(d,sid,reserve,require_session=bool(sid)) is None
     def state(self,d,sid):
         rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
-        n,spent=self.count(d);blocked=bool(d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0])
         result=[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]
-        return {"chat_enabled":bool(self.model),"chat_available":bool(self.model) and not blocked and n<MAX_ADMISSIONS and spent+RESERVE<=CAP,"chat_remaining":max(0,MAX_TURNS-len(rows)),"chat_turns":result}
-    def admit(self,sid,request_id,prompt,include_history):
+        remaining=max(0,MAX_TURNS-len(rows))
+        return {"chat_enabled":bool(self.model),"chat_available":bool(self.model) and remaining>0 and self.model_available(d,sid),"chat_remaining":remaining,"chat_turns":result,"guest_model_quota":self.quota(d,sid)}
+    def build_available(self,d,sid):
+        previous=d.execute("SELECT 1 FROM judge_chat_turns WHERE session=? AND kind='build'",(sid,)).fetchone()
+        return bool(self.model) and previous is None and self.model_available(d,sid)
+    def admit(self,sid,request_id,prompt,include_history,locale=None):
         if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id) or type(include_history) is not bool:raise ChatRejected("Invalid conversation request")
         prompt=bounded_text(prompt)
+        try:language_instruction=response_language(locale)
+        except ValueError as e:raise ChatRejected(str(e)) from e
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
-            existing=d.execute("SELECT prompt,include_history FROM judge_chat_turns WHERE session=? AND request_id=?",(sid,request_id)).fetchone()
+            existing=d.execute("SELECT prompt,include_history,messages FROM judge_chat_turns WHERE session=? AND request_id=?",(sid,request_id)).fetchone()
             if existing:
-                if existing["prompt"]!=prompt or bool(existing["include_history"])!=include_history:raise ChatRejected("Request identity already in use",409)
+                old_developer=json.loads(existing["messages"])[0]["content"]
+                prior_language=next((response_language(l) for l in LANGUAGES if old_developer.endswith(response_language(l))),"")
+                if existing["prompt"]!=prompt or bool(existing["include_history"])!=include_history or prior_language!=language_instruction:raise ChatRejected("Request identity already in use",409)
                 return False
             if not self.model:raise ChatRejected("Conversation model unavailable.",503)
             if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Conversation service paused.",503)
             own=d.execute("SELECT prompt,answer,state FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
             if len(own)>=MAX_TURNS:raise ChatRejected("Demo conversation allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One conversation turn at a time.",409)
-            n,spent=self.count(d)
-            if n>=MAX_ADMISSIONS or spent+RESERVE>CAP:raise ChatRejected("Demo conversation budget reached.",429)
+            self.require_admission(d,sid,RESERVE)
             history=[(r["prompt"],r["answer"]) for r in own if r["state"]=="complete" and r["answer"]] if include_history else []
-            messages=messages_for(prompt,history)
+            messages=messages_for(prompt,history,locale)
             d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created) VALUES(?,?,?,?,?,'pending',?,?)",(sid,request_id,prompt,int(include_history),canonical(messages),RESERVE,int(time.time())))
         return True
-    def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False):
+    def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False,multipage=False):
         # Caller holds the same BEGIN IMMEDIATE as the fixed runs admission.
         # A build is one additional charge in the same ledger, not a chat turn.
         if not self.model:raise ChatRejected("Build model unavailable.",503)
         if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
-        n,spent=self.count(d)
-        if n>=MAX_ADMISSIONS or spent+RESERVE>CAP:raise ChatRejected("Demo model budget reached.",429)
-        messages=[{"role":"developer","content":DESIGN_DEVELOPER if described else BUILD_DEVELOPER},{"role":"user","content":prompt}]
+        self.require_admission(d,sid,RESERVE)
+        messages=[{"role":"developer","content":SITE_DEVELOPER if described and multipage else DESIGN_DEVELOPER if described else BUILD_DEVELOPER},{"role":"user","content":prompt}]
         d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'build')",(sid,BUILD_ID,prompt,canonical(messages),RESERVE,int(time.time())))
     def run(self,sid,request_id):
         with self.worker_lock:
@@ -193,12 +229,17 @@ class ChatLedger:
                     if status=="complete":
                         try:
                             generation=None
-                            if described and messages[0]["content"]==DESIGN_DEVELOPER:
-                                project,generation=compile_design(answer)
-                            else:project=(validate_described_project if described else validate_project)(answer)
-                            m=manifest(project)
-                            if generation:m["generation"]=generation
-                            artifact={"project":project,"manifest":m,"preview":make_preview(project),"model":MODEL,"receipt":receipt}
+                            if described and messages[0]["content"]==SITE_DEVELOPER:
+                                project,generation=compile_site(answer)
+                                m=site_manifest(project,generation);previews=site_previews(project,generation)
+                                artifact={"project":project,"manifest":m,"preview":previews["index.html"],"preview_pages":previews,"model":MODEL,"receipt":receipt}
+                            else:
+                                if described and messages[0]["content"]==DESIGN_DEVELOPER:
+                                    project,generation=compile_design(answer)
+                                else:project=(validate_described_project if described else validate_project)(answer)
+                                m=manifest(project)
+                                if generation:m["generation"]=generation
+                                artifact={"project":project,"manifest":m,"preview":make_preview(project),"model":MODEL,"receipt":receipt}
                         except (InvalidProject,ValueError,TypeError):
                             status="unavailable";error="Build output did not match the static source contract. No project created."
                     if status!="complete":artifact={"message":error or "No usable static project was returned.","receipt":receipt}
