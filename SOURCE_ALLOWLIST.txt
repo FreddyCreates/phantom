@@ -21,6 +21,7 @@ README.md
 RELEASE-EVIDENCE.md
 RESEARCH-DELIVERABLE-REVIEW.md
 RUNTIME_SOURCE_SHA256.json
+SAVED-WORK-SEARCH-REVIEW.md
 SESSION-CONTINUITY-REVIEW.md
 SINGLE-COMPOSER-REVIEW.md
 SOURCE_ALLOWLIST.txt
@@ -45,6 +46,8 @@ judge-recorded-voice.js
 judge-recorded-voice.test.mjs
 judge-voice-workspace.js
 judge-voice-workspace.test.cjs
+judge-work-search.js
+judge-work-search.test.cjs
 judge.css
 judge.html
 judge.js
@@ -96,6 +99,7 @@ judge_voice_gesture_browser_check.py
 judge_voice_ledger.py
 judge_voice_workspace_browser_check.py
 judge_work_receipts_browser_check.py
+judge_work_search_browser_check.py
 owner_account_scope.py
 paper_pdf.py
 pdf_extract.py
@@ -137,6 +141,7 @@ test_judge_threads.py
 test_judge_voice.py
 test_judge_voice_ledger.py
 test_judge_work_receipts.py
+test_judge_work_search.py
 test_owner_account_scope.py
 test_phantom.py
 test_projects.py

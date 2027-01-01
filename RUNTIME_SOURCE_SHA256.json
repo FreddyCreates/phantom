@@ -9,7 +9,7 @@
   "app.js": "8906ab65a0ad48d8a720b3a5a552899c5fa2efbf8de151ea445267de7f5cbaff",
   "test_phantom.py": "bf74ec1919690171661ac743637ed9409292bc43e150fa93bc0c011dba0b1ff4",
   "browser_check.py": "8e4d0301f522f3979ca99737a94c42470c555665770eef62f514b0f436c531cf",
-  "SOURCE_ALLOWLIST.txt": "2c3ca5cd9e6a87b4e3ffed945e692d4947ab5ded9a776a904ae0b3dd0cdb1c67",
+  "SOURCE_ALLOWLIST.txt": "55d86a21b614dfb44f8ed5434f46feff0c9ca5f8fc4b41c88364fd592d883afa",
   ".gitignore": "274e2e914d7717e941df216b4834e3d56c0d3c2ae4f90e48b1d9e60681a025d7",
   "pocket-turn.js": "4dc6baa37a49fcbdc073dcc5d3c362675b2de54966ef0288a2fb66671b9f48e3",
   "POCKET-VOICE-LICENSE.txt": "3c527af39fb7a7404d0ce04c78c5862294e7ff39b9bf8157e31bff3f6acef40f",
@@ -17,10 +17,10 @@
   "voice-check.cjs": "36f284ba2e0e3380336dccd171a6461b68e01fdce901354191aac2d5d8c4d5c7",
   "project_artifact.py": "b41f358cb84c5e522f427ff63e24ee93cad822a391774dc01e0fa4c5f70d5f72",
   "test_projects.py": "7eafd17e20787b8f200daaa7b72058e23c32919483dd312cbaaf037a3cce6ef4",
-  "judge.py": "bff41e7d79adec0e7ebe1668a6a23c77c37e004325bafe8a496871c96cc96b16",
-  "judge.html": "324bea65aa426b890133c12b1e5a1324db15172e77b60809be3be47d17d5111f",
-  "judge.js": "0f93e09811e5c7a16327e648a57e4a29f2c08418424e4571d70bb3fd52894c19",
-  "judge.css": "f29de5d2a5b131d800d975f6e20b0fb3a475ccc56905ce41773c7364a4712d7c",
+  "judge.py": "383f4a512ad81c3f203ecfdfe030b24078744725af24229db17decc40c5ecedc",
+  "judge.html": "8fa4e676c792a7c54ab19eb317606241b4bad22459e90083d948923ac1d52570",
+  "judge.js": "8f88cb6a4e58deee170d2060dab67a2dc97e78ae7bf7cc8af299a598f7bfaf95",
+  "judge.css": "9c4c6b67a1cecf10cacd3e9828608b001aea9660276c02b9f800126fd7577f15",
   "test_judge.py": "3c240c1fec86bd7fe9a8c0f410f2bfaa578cd0d151b389f2e05b0b0a118d0a44",
   "judge_browser_check.py": "45718b2e10afa12b2427ae7a900e0a703efd4105ec4854ed038f20f8bfee93a5",
   "phantom-fixture.png": "97e74bafefbd4e2ae17676fa55923fe3c94a26d60ac3e56f9fb8cdc422d44b23",
@@ -79,5 +79,6 @@
   "judge_image_artifacts.py": "b0623ad5295a853d266384697293f0212e552e160dbf3e14f3cbbf8b41f953eb",
   "judge-mic-worklet.js": "08d613a5e8fd9fd1718fc56b2c12d8cfb3d74bfa23c39c2dcbf908cef6039d2e",
   "site-preview-node.mjs": "bde84c847282b724327ef21e0244ad94a2b42fdaab8090105ec9db745710cb7c",
-  "judge-composer-menu.js": "bd5c8fe23894899563eb052d09601309ec2f0d5b52a747084444a5958fc2e164"
+  "judge-composer-menu.js": "bd5c8fe23894899563eb052d09601309ec2f0d5b52a747084444a5958fc2e164",
+  "judge-work-search.js": "4e74b43fec92f93db8b0d906487cbdde8f422a0a4e8603ac54f8400953c824e3"
 }

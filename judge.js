@@ -283,7 +283,7 @@ function clearSessionView(){
  clearTimeout(interval);interval=null;previewSequence++;clearPreviewTimer();selectedArtifact=null;selectedFile=null;sourceText="";sitePage="index.html";$("open-built-site").hidden=true;$("open-built-site").removeAttribute("href");$("node-preview-kit").hidden=true;$("node-preview-kit").removeAttribute("href");$("site-page-picker").hidden=true;
  $("frame").removeAttribute("srcdoc");$("frame").removeAttribute("src");$("browser-image").removeAttribute("src");$("download").removeAttribute("href");resetResearchDownloads();$("file-list").replaceChildren();
  $("document").replaceChildren();$("receipt").textContent="";$("receipt-summary").replaceChildren();$("title").textContent="";$("label").textContent="";$("browser-capture-meta").textContent="";$("artifact-feedback").textContent="";
- $("work-dot").hidden=true;showKind(null);showWorkHome();renderConversation();clearingSession=false;
+ $("work-search").value="";$("work-dot").hidden=true;showKind(null);showWorkHome();renderConversation();clearingSession=false;
 }
 async function reloadPublicAvailability(epoch){
  try{const fresh=await call("/api/sample");if(epoch!==refreshEpoch)return;sample=fresh;setModel(fresh.model_enabled,fresh.build_provider,fresh.build_available);setBrowser(fresh.browser_enabled);setChat(fresh.chat_enabled,fresh.chat_available);setRecorded(fresh.recorded_voice_enabled,fresh.recorded_voice_available,fresh.recorded_voice_remaining);setWebSources(fresh.web_sources);applyLanes(fresh.lanes)}catch{}
@@ -302,7 +302,7 @@ async function refresh(){
   if(firstScope)restoreWork(next);
   const newlyComplete=Object.keys(next.runs).filter(name=>next.runs[name].state==="complete"&&previous[name]?.state!=="complete");
   if(newlyComplete.length)$("work-dot").hidden=false;
-  if(!firstScope){
+  if(!firstScope&&!$("work-search").value.trim()){
    const own=newlyComplete.filter(name=>threadId(next.runs[name])===activeThread);
    // A new research deliverable takes the right workspace from an older artifact.
    // Explicit service controls are not displaced.
@@ -469,6 +469,34 @@ function workActivity(run,kind,wasOpen){
  if(outcome==="interrupted"||outcome==="unavailable"||outcome==="partial"){const p=document.createElement("p");p.textContent=outcome==="interrupted"?"Interrupted before completion. No automatic retry; existing allowance remains consumed.":outcome==="partial"?(run.result?.report_unavailable||"Source register and available files are preserved; some outputs could not be completed."):(run.result?.message||"This work could not finish. No automatic retry; existing allowance remains consumed.");details.append(p)}
  return details
 }
+function renderWorkSearch(){
+ const query=$("work-search").value.trim(),active=!!query,results=$("work-search-results"),status=$("work-search-status"),scope=state?.history_scope;
+ results.replaceChildren();results.hidden=!active;status.hidden=!active;$("work-list").hidden=active;
+ if(!active){status.textContent="";$("work-empty").hidden=Object.keys(state?.runs||{}).length+(state?.images?.length||0)>0;return}
+ $("work-empty").hidden=true;
+ const outcome=window.PhantomWorkSearch.search(state,query,scope);
+ status.textContent=outcome.total?Math.min(outcome.total,outcome.matches.length)+" of "+outcome.total+" saved matches · saved text and names only": "No saved matches. Search file text, source register text or image names; no live web search.";
+ for(const match of outcome.matches){
+  const b=document.createElement("button"),title=document.createElement("strong"),detail=document.createElement("small"),snippet=document.createElement("span"),receipt=document.createElement("small");
+  b.type="button";b.className="work-search-result";title.textContent=match.title;detail.textContent=match.provenance+" · "+match.thread;snippet.textContent=match.excerpt?match.excerpt+(match.excerptTruncated?" …":""):"";receipt.textContent="Saved SHA-256 "+match.sha256.slice(0,12)+"…";b.append(title,detail);if(match.excerpt)b.append(snippet);b.append(receipt);
+  b.onclick=async()=>{
+   if(!scope||scope!==state?.history_scope)return;
+   // Revalidate against the current scoped retained data in case a saved image
+   // was removed or a scope changed while the result was visible.
+   const fresh=window.PhantomWorkSearch.search(state,query,scope).matches.some(x=>x.kind===match.kind&&x.image===match.image&&x.file===match.file&&x.reference===match.reference&&x.view===match.view&&x.sha256===match.sha256);
+   if(!fresh){renderWorkSearch();return}
+   if(match.kind==="image"){openSavedImage(match.image,true);return}
+   await openArtifact(match.kind,true);
+   if(scope!==state?.history_scope||selectedArtifact?.kind!==match.kind)return;
+   if(match.file){const files=selectedArtifact.work.project?.files;if(files&&Object.hasOwn(files,match.file)){selectedFile=match.file;tab("source")}}
+   else if(match.view==="source"){tab("source");if(match.reference)$("artifact-feedback").textContent="Saved citation "+match.reference+" in this source register."}
+   else if(match.view==="report"&&selectedArtifact.work.report){researchView="brief";renderDocument(selectedArtifact.work.report.markdown);tab("preview")}
+   else if(match.view==="synthesis"&&selectedArtifact.work.synthesis){researchView="synthesis";renderDocument(selectedArtifact.work.synthesis.markdown);tab("preview")}
+  };
+  results.append(b)
+ }
+}
+$("work-search").addEventListener("input",renderWorkSearch);
 function renderWorkHome(){
  for(const k of ["research","build","web"]){const run=state?.runs?.[k];$("live-"+k).disabled=!!run&&run.state!=="complete";}
  const runs=Object.entries(state?.runs||{}).filter(([k])=>Object.hasOwn(workNames,k));const images=state?.images||[],count=runs.length+images.length;
@@ -485,6 +513,7 @@ function renderWorkHome(){
   const group=document.createElement("article");group.className="work-item";
   info.append(title,detail);card.append(info,badge);card.onclick=()=>openArtifact(kind,true);group.append(card,workActivity(run,kind,openActivity.has(kind)));$("work-list").append(group);
  }
+ renderWorkSearch();
 }
 function showWorkHome(){
  hideAuxiliaryWork();rememberWork("home");

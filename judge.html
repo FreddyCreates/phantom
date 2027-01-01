@@ -109,6 +109,8 @@
     </section>
     <section id="empty" class="workspace-home" aria-label="Your work">
       <div class="home-heading"><div><span class="eyebrow">THIS SESSION</span><h3>Your work</h3></div><span id="work-count">0 items</span></div>
+      <label class="work-search"><span aria-hidden="true">⌕</span><input type="search" id="work-search" aria-label="Search saved work" placeholder="Find files, sources, or images…" maxlength="120" autocomplete="off"></label>
+      <p id="work-search-status" class="work-search-status" role="status" hidden></p><div id="work-search-results" class="work-search-results" hidden aria-label="Saved work search results"></div>
       <div id="work-list" aria-live="polite"></div>
       <div id="work-empty"><p>Files and completed work will appear here as Phantom works.</p></div>
       <button id="sample" class="example-link">Explore example files ↗</button>
@@ -116,4 +118,4 @@
   </section>
 </main>
 <nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
-<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge-conversation-voice.js" defer></script><script src="/judge-locales.js" defer></script><script src="/judge-handsfree.js" defer></script><script src="/judge-composer-menu.js" defer></script><script src="/judge.js" defer></script></body></html>
+<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge-conversation-voice.js" defer></script><script src="/judge-locales.js" defer></script><script src="/judge-handsfree.js" defer></script><script src="/judge-composer-menu.js" defer></script><script src="/judge-work-search.js" defer></script><script src="/judge.js" defer></script></body></html>
