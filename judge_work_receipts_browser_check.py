@@ -3,10 +3,10 @@ import os,tempfile,threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
-from test_phantom import evidence
+from test_judge_research_report import Report
 with tempfile.TemporaryDirectory() as tmp:
  gate=threading.Event();calls=[]
- def search(q):calls.append(q);assert gate.wait(15);return evidence(q)
+ def search(q):calls.append(q);assert gate.wait(15);return Report().evidence(q)
  demo=Demo(Path(tmp)/"judge.sqlite",search=search)
  srv=server(demo,0);threading.Thread(target=srv.serve_forever,daemon=True).start()
  with sync_playwright() as p:
@@ -27,7 +27,9 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(activity.locator("li").first).to_contain_text("Queued")
    expect(activity.locator("li").nth(1)).to_contain_text("In progress")
    gate.set();expect(page.locator("#document")).to_be_visible(timeout=15000)
-   page.locator("#workspace-home").click();expect(page.locator(".work-item .work-phase").first).to_have_text("Ready")
+   own=page.request.get("http://127.0.0.1:"+str(srv.server_port)+"/api/state").json()["runs"]["research"]
+   assert own["state"]=="complete" and own["result"]["count"]==3,own
+   page.locator("#workspace-home").click();expect(page.locator(".work-item .work-phase").first).to_have_text("Partial" if own["outcome"]=="partial" else "Ready")
    # Refresh does not close an open receipt while a worker transitions.
    expect(page.locator(".work-activity")).to_have_attribute("open","")
    expect(page.locator(".work-activity li").last).to_contain_text("Ready")

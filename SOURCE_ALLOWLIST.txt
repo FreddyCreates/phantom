@@ -1,6 +1,7 @@
 .gitignore
 ADMISSION-ACCOUNT-PREPARATION.md
 AVATAR-MOTION-REVIEW.md
+CHROMIUM-FIXTURE-CONTRACT-REVIEW.md
 DESCRIBED-SCHOLARLY-RESEARCH.md
 DESCRIBED-STATIC-BUILD.md
 ENGINEERING.md
@@ -115,6 +116,7 @@ site-preview-node.mjs
 style.css
 test_judge.py
 test_judge_admission.py
+test_judge_browser_fixture_contract.py
 test_judge_described_build.py
 test_judge_described_build_cap.py
 test_judge_described_research.py

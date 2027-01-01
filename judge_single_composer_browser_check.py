@@ -3,10 +3,10 @@ import os,tempfile,threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from judge import Demo,server
-from test_phantom import evidence
+from test_judge_research_report import Report
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
- def search(q):calls.append(q);return evidence(q)
+ def search(q):calls.append(q);return Report().evidence(q)
  d=Demo(Path(tmp)/"judge.sqlite",search=search);srv=server(d,0);threading.Thread(target=srv.serve_forever,daemon=True).start()
  with sync_playwright() as p:
   browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH","/usr/bin/chromium"),args=["--no-sandbox"])
@@ -28,9 +28,12 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator("#voice-draft").fill("Research "+topic)
    expect(page.locator("#run")).to_be_enabled();page.locator("#run").click()
    page.get_by_text("Open research ↗",exact=True).wait_for(timeout=15000)
+   own=page.request.get("http://127.0.0.1:"+str(srv.server_port)+"/api/state").json()["runs"]["research"]
+   assert own["state"]=="complete" and own["result"]["count"]==3,own
+   expected_reopen="Open saved sources" if own["outcome"]=="partial" else "Open saved work"
    if w==390:page.locator("#mobile-chat").click()
    page.locator("#voice-draft").fill("Keep this draft")
-   page.locator("#composer-plus").click();expect(page.locator('[data-tool-target="research"] small')).to_have_text("Open saved work")
+   page.locator("#composer-plus").click();expect(page.locator('[data-tool-target="research"] small')).to_have_text(expected_reopen)
    page.locator('[data-tool-target="research"]').click();expect(page.locator("#document")).to_be_visible()
    if w==390:page.locator("#mobile-chat").click()
    expect(page.locator("#voice-draft")).to_have_value("Keep this draft")
