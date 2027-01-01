@@ -1,0 +1,5 @@
+# Workspace deliverables review
+
+Right workspace update on exact source 393423c3: responsive smoothed artifact navigation, explicit actual download format, project explorer with real source-file sizes, local inert static preview fit/phone widths and reload, source copy (explicit device clipboard), Markdown reading surface, actual browser capture dimensions and digest, receipt facts plus original JSON. Work progress indicators use existing discrete states, not simulated percentages; animation respects reduced-motion. The static preview stays sandboxed, generated JavaScript never executes, and no external resource or new provider route is added.
+
+Tests use the existing local judge API and synthetic model responses. The new deliverables browser check also accepts an owner-authorized, existing project ZIP for a local-only regression; the supplied file is not uploaded or included in this source branch. Exact file bytes in the downloaded archive and clipboard are checked. Capture evidence must be labeled local verification, not hosted deployment. No provider call, account action, cost, or live release is part of this review.

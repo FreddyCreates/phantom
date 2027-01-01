@@ -68,3 +68,5 @@ ENGINEERING.md
 RUNTIME_SOURCE_SHA256.json
 phantom-cover.jpg
 RELEASE-EVIDENCE.md
+judge_deliverables_browser_check.py
+WORKSPACE_DELIVERABLES_REVIEW.md
