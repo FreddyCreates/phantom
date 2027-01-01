@@ -1,0 +1,6 @@
+__pycache__/
+*.sqlite
+*.sqlite-*
+owner.cap
+worker.lock
+.venv/

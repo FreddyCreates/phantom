@@ -1,0 +1,148 @@
+"""Isolated bounded public Phantom demonstration; no owner service, state or authority."""
+import argparse, contextlib, fcntl, hashlib, json, os, re, secrets, sqlite3, threading, time
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from phantom import GatewayModel, scholarly, request_json, references
+from project_artifact import validate_project, manifest, archive, canonical, make_preview
+
+QUERY="durable workflow replay intent logging"
+PROMPT="Build a fictional daily focus dashboard with accessible static layout, no external dependencies."
+MAX_SESSIONS=64
+MAX_RESEARCH=12
+MAX_BUILD=12
+PREPARED={"title":"Daily focus","summary":"Prepared sample: a fictional workspace for prioritizing three tasks.","files":{
+"index.html":'<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><main><header><small>DAILY WORKSPACE</small><h1>Focus on what matters.</h1><p>One small step at a time.</p></header><section class="card"><strong>01 / Research</strong><p>Compare workflow recovery methods.</p></section><section class="card"><strong>02 / Write</strong><p>Draft the experiment protocol.</p></section><section class="card"><strong>03 / Review</strong><p>Inspect evidence and export the report.</p></section></main><script src="app.js"></script></body></html>',
+"style.css":"body{background:#111b25;color:#edf7ef;padding:20px}main{max-width:760px;margin:auto}h1{font-size:clamp(24px,5vw,46px);margin:12px 0}small{color:#a8f2c3;letter-spacing:3px}.card{border:1px solid #364b52;background:#1b2b36;border-radius:14px;padding:16px;margin:12px 0}.card strong{color:#a8f2c3}.card p{margin:5px 0}",
+"app.js":"// Prepared static source example. No runtime behavior is required.\n"}}
+class Rejected(ValueError):
+    def __init__(self,message,status=400):super().__init__(message);self.status=status
+
+class Demo:
+    def __init__(self,path,search=None,model=None):
+        self.path=path;self.search=search or (lambda q:scholarly(q,fetch=lambda url:request_json(url,timeout=12)))
+        self.model=model;self.lock=threading.Lock()
+        with self.db() as d:
+            d.executescript("""CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));""")
+            d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
+    @contextlib.contextmanager
+    def db(self):
+        c=sqlite3.connect(self.path,timeout=5); c.row_factory=sqlite3.Row
+        try:
+            c.execute("PRAGMA foreign_keys=ON");c.execute("PRAGMA synchronous=FULL")
+            with c:yield c
+        finally:c.close()
+    def session(self):
+        with self.db() as d:
+            d.execute("BEGIN IMMEDIATE")
+            if d.execute("SELECT count(*) FROM sessions").fetchone()[0]>=MAX_SESSIONS:raise Rejected("Demo session capacity reached.",429)
+            sid=secrets.token_hex(32); d.execute("INSERT INTO sessions VALUES(?,?)",(sid,int(time.time())))
+        return sid
+    def exists(self,sid):
+        if not re.fullmatch(r"[a-f0-9]{64}",sid or ""):return False
+        with self.db() as d:return bool(d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone())
+    def state(self,sid):
+        with self.db() as d:rows=d.execute("SELECT kind,state,result FROM runs WHERE session=?",(sid,)).fetchall()
+        return {"model_enabled":bool(self.model),"query":QUERY,"runs":{r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}}
+    def submit(self,sid,kind):
+        if kind not in ("research","build"):raise Rejected("Unknown demo.")
+        if kind=="build" and not self.model:raise Rejected("Live model disabled. Inspect the explicitly prepared sample instead.",503)
+        with self.db() as d:
+            d.execute("BEGIN IMMEDIATE")
+            if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():return
+            if d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]>=(MAX_RESEARCH if kind=="research" else MAX_BUILD):raise Rejected("Global demo request budget reached.",429)
+            d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"))
+        threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
+    def run(self,sid,kind):
+        # One shared worker per process, no repeat after interruption; every admission consumes lifetime budget.
+        with self.lock:
+            with self.db() as d:d.execute("UPDATE runs SET state='running' WHERE session=? AND kind=? AND state='pending'",(sid,kind))
+            try:
+                if kind=="research":
+                    evidence=self.search(QUERY)
+                    if not evidence["sources"]:raise ValueError("No sources")
+                    # Only public source metadata and references, not full copyrighted abstracts.
+                    content="# Research source register\n\nQuery: "+QUERY+"\n\n"+references(evidence)+"\n\nBibliographic discovery, not a full-text review or experimental result."
+                    result={"title":"Live source register","content":content,"sha256":hashlib.sha256(content.encode()).hexdigest(),"coverage":evidence["coverage"],"count":len(evidence["sources"]),"observed":evidence["observed"]}
+                else:
+                    answer,name,receipt=self.model("build",[{"role":"user","content":PROMPT}],[],None)
+                    if receipt.get("reported_cost_usd")!="0" or receipt.get("route")!="openrouter/free":raise ValueError("Unverified zero-cost model")
+                    p=validate_project(answer);result={"project":p,"manifest":manifest(p),"preview":make_preview(p),"model":name,"receipt":receipt}
+                state="complete"
+            except Exception:state="unavailable";result={"message":"Live service did not complete. No result fabricated; budget was consumed."}
+            with self.db() as d:d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind=? AND state='running'",(state,canonical(result),sid,kind))
+
+def server(demo,port,bind="127.0.0.1",secure=False):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*a):pass
+        def setup(self):super().setup();self.connection.settimeout(8)
+        def send(self,status,value,typ="application/json",extra=None):
+            data=value if isinstance(value,bytes) else canonical(value).encode()
+            self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)))
+            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=()"}.items():self.send_header(k,v)
+            for k,v in (extra or {}).items():self.send_header(k,v)
+            self.end_headers();self.wfile.write(data)
+        def sid(self):
+            matches=re.findall(r"(?:^|;\s*)phantom_demo=([a-f0-9]{64})(?:;|$)",self.headers.get("Cookie",""))
+            sid=matches[0] if len(matches)==1 else ""
+            if not demo.exists(sid):raise Rejected("Begin a fresh demo session.",401)
+            return sid
+        def origin(self):
+            if self.headers.get("Origin") not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")):raise Rejected("Origin mismatch",403)
+        def do_GET(self):
+            try:
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css")}
+                if self.path in static:
+                    name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
+                if self.path=="/api/sample":
+                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated."})
+                if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
+                if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
+                if self.path in ("/api/research.md","/api/build.zip"):
+                    kind="research" if self.path.endswith(".md") else "build";r=demo.state(self.sid())["runs"].get(kind,{})
+                    if r.get("state")!="complete":raise Rejected("Completed artifact unavailable.",404)
+                    data=r["result"]
+                    if kind=="research":return self.send(200,data["content"].encode(),"text/markdown; charset=utf-8",{"Content-Disposition":"attachment; filename=phantom-sources.md"})
+                    return self.send(200,archive(validate_project(canonical(data["project"]))),"application/zip",{"Content-Disposition":"attachment; filename=phantom-project.zip"})
+                raise Rejected("Not found.",404)
+            except Rejected as e:return self.send(e.status,{"error":str(e)})
+        def do_POST(self):
+            try:
+                self.origin()
+                size=int(self.headers.get("Content-Length","0"))
+                if not 0<size<=128 or self.headers.get("Content-Type")!="application/json":raise Rejected("Invalid request body.")
+                body=json.loads(self.rfile.read(size))
+                if self.path=="/api/session":
+                    if body!={}:raise Rejected("Only an empty session request is accepted.")
+                    try:sid=self.sid()
+                    except Rejected:sid=demo.session()
+                    return self.send(200,{"ok":True},"application/json",{"Set-Cookie":"phantom_demo="+sid+"; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if secure else "")})
+                if self.path=="/api/run":
+                    if not isinstance(body,dict) or set(body)!={"kind","consent"} or body["consent"] is not True:raise Rejected("Review the fixed public workload and consent first.")
+                    demo.submit(self.sid(),body["kind"]);return self.send(202,{"ok":True})
+                raise Rejected("Not found.",404)
+            except Rejected as e:return self.send(e.status,{"error":str(e)})
+            except (ValueError,TypeError):return self.send(400,{"error":"Invalid request."})
+    class LimitedServer(ThreadingHTTPServer):
+        daemon_threads=True;request_queue_size=16
+        slots=threading.BoundedSemaphore(16)
+        def process_request(self,request,address):
+            if not self.slots.acquire(blocking=False):self.shutdown_request(request);return
+            try:super().process_request(request,address)
+            except BaseException:self.slots.release();raise
+        def process_request_thread(self,*args):
+            try:super().process_request_thread(*args)
+            finally:self.slots.release()
+    return LimitedServer((bind,port),Handler)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");args=p.parse_args()
+    os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if root.is_symlink() or root.stat().st_mode&0o077 or (root/"owner.cap").exists() or (root/"phantom.sqlite").exists():raise SystemExit("Use a new private judge-only directory.")
+    path=root/"judge-demo.sqlite"
+    if path.is_symlink():raise SystemExit("Judge state cannot be a link.")
+    with (root/"judge.lock").open("a") as lease:
+        fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None)
+        server(demo,args.port,args.bind,args.secure_cookie).serve_forever()
+if __name__=="__main__":main()

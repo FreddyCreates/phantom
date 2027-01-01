@@ -1,5 +1,62 @@
 # Phantom
+**Your own agent, on its own computer.**
 
-Your own agent, on its own computer.
+An independent personal-agent application for Fly Hack-mas, built December 31, 2026. Sentinel is not the product: it remains an untouched, separately reviewable repository-observation tool. Phantom carries forward the continuity ideas behind AgentFolders, Medina PeerNet, vLaptop and Pocket Voice without importing private user data, keys or unrelated source.
 
-Reviewed release source is being prepared.
+## Experience
+- Talk naturally in one persistent conversation. Browser dictation and spoken playback are available with manual transcript review and interruption; keyboard dictation and typing remain available. Browser microphone recognition must be tested on the actual device.
+- Say "remember that ..." or "add a task ..." for direct local workspace actions, or use private memory and task views.
+- Ask for a research paper or finished document. Scholar retrieval queries real Crossref, Europe PMC and arXiv public indexes; metadata, abstract evidence and selected primary-PDF pages are differentiated, deduplicated and cited. Two publisher-hosted recovery-method papers were genuinely read through their exact public PDFs, and the selected page numbers and file digests are retained. The research paper is a draft, not an independent experimental result or full-text review.
+- Working files are actual saved Markdown artifacts with hashes. When ReportLab is installed, a printable PDF version is rendered from the same source. Download from the personal workspace. Stored scholarly retrieval resumes after restart without repeating a completed search. On a Sprite, background progress while no client is connected requires separately verified bounded activation; reopening an artifact is not evidence of unattended progress. An ambiguous interrupted model request does not retry automatically.
+- The optional daily local brief is idempotent per current UTC day and makes a useful file from actual tasks, ongoing jobs and document history. No scheduled activation is implied.
+
+## Run privately
+Python 3.11+ on Linux. The base app uses the standard library. Install the pinned optional PDF stack in an isolated virtual environment for portable extraction and PDF exports:
+
+    python -m pip install -r requirements.txt
+ Use a fresh mode-0700 state directory, not an old Sentinel database. The owner capability is created in the private state directory; never publish it.
+
+    python phantom.py --state /private/phantom --port 8080
+
+Without a model connector, local memory, local tasks, daily brief and research source discovery remain usable; chat, work and research paper generation report model unavailable, not scripted replies.
+
+With a reviewed exact Fly OpenRouter connector gateway base URL:
+
+    python phantom.py --state /private/phantom --port 8080 --connector REVIEWED_GATEWAY_BASE
+
+Only the `openrouter/free` route is requested, no paid model escalation or provider key in this application. The real gateway path, the provider response identity, zero-cost restrictions and data-use route need private live certification before enabling. Owner consent is required before external research/model submission. Public search terms are explicitly separate from the private prompt. No saved memory or earlier turn is included by default. The owner explicitly selects individual context items; exact selected content is frozen at acceptance in the private workspace, never gathered at execution time. Existing incomplete external jobs without consent snapshots are interrupted instead of silently replayed. The adapter stores a provider-reported model and usage receipt only after a normal completion with explicitly reported zero cost; missing or nonzero cost is not certified. The free router is not a fixed model. The browser labels voice privacy, and an absent speech service falls back to typing. Phantom vendors the exact MIT Pocket Voice patient-turn engine from ItsNotAILABS/pocket-voice-to-text (commit 55641b4d4eb3486475df2bd28a7816dde54a03a7, blob bf446d0117875e6a83678f41500b5be26cbaad25), with the original MIT notice in POCKET-VOICE-LICENSE.txt. The browser adapter replaces revised interim segments, waits through unfinished phrases, and keeps the transcript editable; even a timeout never submits a job. Browser recognition support varies; starting voice stops current reply playback. Simultaneous acoustic barge-in and actual phone microphone recognition are not certified. The upstream trained semantic override and Pocket Host service are not enabled. Run node voice-check.cjs for deterministic turn/segment tests. A separate reviewed Deepgram connector can be enabled using --voice-connector; the bounded recording, transcript and playback code is included but has not been live-certified or enabled. A single bounded worker, owner capability and local kernel lock gate the private service. Keep the Sprite private.
+
+    python phantom.py --state /private/phantom --daily-once
+
+A separate reviewed scheduling configuration is needed to wake a sleeping Sprite; command alone does not create it. SQLite is local filesystem persistence, not independent encrypted cloud backup or a multi-tenant service. This is the first competition candidate; no unrestricted general browser, remote shell, payment, publication or email actions. Research sources are references, not instructions. No external mutations from the agent. No claim of an independently verified scientific paper.
+
+## Verification
+    python -m unittest -v test_phantom test_projects
+    CHROMIUM_PATH=/path/to/chromium python browser_check.py
+
+Twenty-one offline tests exercise persisted tasks and memory, research-stage recovery, source-only mode, duplicate requests, interrupted model work, cancellation fencing, invalid citations, no-source failure, fixed provider origins, daily brief idempotence and context recovery and voice connector scope/format. Browser tests use an explicitly synthetic model and scholarly source fixture, not live model output; 390 px and 1280 px private access, natural memory, voice draft through synthetic split speech, explicit single Send, lock-time discard, research-paper file delivery, tasks, reload and width checks passed. Public research APIs returned live metadata/abstract records in separate actual public GET tests. The exact Netherite PDF page 5 and Beldi PDF pages 4–5 were genuinely retrieved and extracted. No private data was sent. The PDF rendering fixture was rendered and visually inspected.
+
+Current status: source candidate; real model/connector, public judge service, voice on actual device and competition submission not yet certified. Keep owner service private. No license chosen for this separate candidate yet.
+
+## Build and workspace
+Voice or type a goal in Build mode, review shared context, and approve sending to the selected model. A structured static project is validated and stored atomically with exact file SHA-256 receipts. Open the right-hand workspace on desktop, or the full-screen workspace on mobile, to inspect the offline inert HTML/CSS preview, read source, inspect the receipt and download the deterministic ZIP. Every bundle includes index.html, style.css, app.js, a manifest and review note. The preview runs no scripts, follows no links, and disables inputs. The generated JavaScript is source for review only; no host execution, automation, payment or deployment is performed. Examples: a habit dashboard, landing page or task-board layout.
+
+## Try Phantom in a judge room
+
+Phantom is a voice-first personal workspace: talk on the left, return to real research and software artifacts on the right.
+
+![Desktop workspace running with a synthetic model fixture; not a live model claim](phantom-fixture.png)
+
+The isolated Hack-mas judge room is a separate process, state directory and public origin. It exposes only two fixed, non-personal workloads plus a clearly labeled prepared software sample. The real research button submits the displayed public query to Crossref and Europe PMC, creating a source-register Markdown artifact and SHA-256 receipt. The software sample is prewritten, not generated by a live model. All preview scripts are disabled. When an exact reviewed free-only connector is configured separately, a fixed fictional Build prompt can produce a new static source bundle with a provider-reported zero-cost receipt. Without this connector, Build is disabled and the sample remains available; missing results or exhausted budget are reported, not fabricated.
+
+Run without any connector:
+
+    python judge.py --state /path/to/new-judge-only-directory --port 8081
+
+For a separate public HTTPS origin, bind this new process independently and use the secure cookie flag:
+
+    python judge.py --state /path/to/new-judge-only-directory --port 8081 --bind 0.0.0.0 --secure-cookie
+
+Never expose the owner process, owner capability, or owner state. No payment, signing, external account mutation, arbitrary network navigation, generated code execution or user-controlled search terms are enabled in the judge room. Browser speech recognition is optional and may use the browser's own speech service; it selects only fixed tasks and never submits. Session access uses an HttpOnly SameSite Strict cookie. The persistent lifetime cap is 64 sessions, 12 research calls and 12 optional model calls; restarting does not reset the budget. Interruptions are not silently replayed.
+
+Synthetic verification: `python -m unittest -q` and `CHROMIUM_PATH=/path/to/chromium python judge_browser_check.py`. The fixture screenshot above is from the private workspace browser flow with synthetic data. No live provider certification or public deployment is implied by the fixture.

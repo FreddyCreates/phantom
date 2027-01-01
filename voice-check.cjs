@@ -1,0 +1,16 @@
+const assert=require("node:assert/strict");
+const turn=require("./pocket-turn.js"),{createVoiceDraft}=require("./voice-draft.js");
+const seg=(text,final)=>Object.assign([{transcript:text}],{isFinal:final});
+let now=0;const d=createVoiceDraft(turn,()=>now);
+d.speech(true);d.results([seg("Compare replay",false)]);d.results([seg("Compare replay and",true)]);d.speech(false);now=1550;
+assert.equal(d.decision().end,false); assert.equal(d.transcript(),"Compare replay and");
+d.speech(true);d.results([seg("Compare replay and",true),seg("intent logging",false)]);now=3400;
+assert.equal(d.decision().end,false);
+d.results([seg("Compare replay and",true),seg("intent logging, but put the failure test first.",true)]);d.speech(false);now=5000;
+assert.equal(d.decision().end,true);assert.deepEqual(d.finish(),{text:"Compare replay and intent logging, but put the failure test first.",incomplete:false,hasInterim:false});assert.equal(d.finish(),null);
+const p=createVoiceDraft(turn,()=>now);p.results([seg("Compare replay and",false)]);now+=3100;
+assert.equal(p.decision().end,true);assert.equal(p.finish().incomplete,true);
+const q=createVoiceDraft(turn,()=>now);q.results([seg("unsent",false)]);q.cancel();assert.equal(q.finish(),null);q.results([seg("late event",true)]);assert.equal(q.transcript(),"");
+assert.equal(turn.shouldBargeIn({speechActive:false,interim:""}).barge,false);
+assert.equal(turn.shouldBargeIn({speechActive:true,interim:"wait"}).barge,true);
+console.log("Pocket turn: incomplete pause, split/revised segments, active speech, bounded timeout, cancellation, duplicate finish, interruption decisions passed.");
