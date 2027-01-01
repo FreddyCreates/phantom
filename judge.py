@@ -42,7 +42,7 @@ class Demo:
         if not re.fullmatch(r"[a-f0-9]{64}",sid or ""):return False
         with self.db() as d:return bool(d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone())
     def state(self,sid):
-        with self.db() as d:rows=d.execute("SELECT kind,state,result FROM runs WHERE session=?",(sid,)).fetchall()
+        with self.db() as d:rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
         return {"model_enabled":bool(self.model),"query":QUERY,"runs":{r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}}
     def submit(self,sid,kind):
         if kind not in ("research","build"):raise Rejected("Unknown demo.")
@@ -95,7 +95,7 @@ def server(demo,port,bind="127.0.0.1",secure=False):
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
-                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated."})
+                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path in ("/api/research.md","/api/build.zip"):

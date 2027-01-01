@@ -1,9 +1,51 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phantom · Hack-mas</title><link rel="stylesheet" href="/judge.css"></head><body>
-<header><div class="brand"><span class="orb"></span> PHANTOM <small> / HACK-MAS</small></div><span class="flag">Isolated public demo</span></header>
-<main><section class="conversation"><span class="eyebrow">YOUR PERSONAL WORKSPACE</span><h1>Talk to your work.</h1><p>Research, create, and return to finished artifacts. Try a real public research lookup or inspect a prepared software bundle. This judge room has no private account or wallet.</p><button id="start" class="primary">Begin demo</button><p id="session-status" role="status">No session yet. Prepared project is available without a session.</p>
-<div class="message"><strong>Phantom</strong><p>What would you like to explore? Choose a fixed public task, or use browser dictation to select it.</p></div>
-<div class="voice"><button id="voice">◉ Voice</button><span id="voice-status" role="status">Optional browser speech recognition; your browser may use its speech service. Say “research” or “build”. Nothing submits automatically.</span></div>
-<div class="choices"><button id="research" class="selected">Research <small>Live public source lookup</small></button><button id="build">Build <small>Fixed fictional prototype</small></button></div>
-<div class="message" id="description"></div><label id="consent-label"><input id="consent" type="checkbox"> I authorize the fixed public workload shown above.</label><button id="run" class="primary" disabled>Run selected workload →</button><p id="status" role="status"></p><button id="read" hidden>Listen to status</button>
-</section><section class="workspace"><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2><p>Inspect exact deliverables and their receipts, rather than a simulated terminal.</p><div class="tabs"><button id="sample">Prepared project</button><button id="live" disabled>Completed work</button></div>
-<div id="work" hidden><h3 id="title"></h3><p id="label"></p><div class="tabs"><button id="preview">Preview</button><button id="source">Source / receipts</button><a id="download">Download ↓</a></div><iframe title="Inert static project preview" id="frame" sandbox="" hidden></iframe><pre id="receipt" hidden></pre></div><p id="empty">Run a workload, or inspect the prepared source bundle.</p></section></main><script src="/judge.js" defer></script></body></html>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#080a0f"><title>Phantom · Your personal intelligence</title><link rel="stylesheet" href="/judge.css"></head>
+<body>
+<header class="app-header">
+  <div class="brand"><span class="orb" aria-hidden="true"></span><div><strong>phantom</strong><small>Personal intelligence</small></div></div>
+  <span class="session-pill"><i></i> <span id="provider-status">Judge room</span></span>
+  <button id="header-workspace" class="icon workspace-toggle" aria-label="Open workspace">▣</button>
+</header>
+<main id="app" data-view="chat">
+  <section id="chat-panel" class="chat-pane" aria-label="Conversation">
+    <div class="chat-title"><div><span class="eyebrow">YOUR AGENT</span><h2>Today</h2></div><button id="header-details" class="icon" aria-label="About this demo">ⓘ</button></div>
+    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build per session, until the global demo limit is reached.</p><p>No owner data, account, payments or actions. Browser voice may use its speech service; it only selects a task and never sends it.</p></details>
+    <div id="conversation" aria-live="polite">
+      <div class="welcome" id="welcome">
+        <div class="avatar"><span></span></div>
+        <h1>What's on<br>your mind?</h1>
+        <p>Research an idea. Build something.</p>
+      </div>
+      <div id="messages"></div>
+      <div class="suggestions" id="suggestions">
+        <button id="research" class="action"><span class="action-icon">⌕</span><strong>Research a topic</strong><small>Find real sources</small><span class="arr">↗</span></button>
+        <button id="build" class="action"><span class="action-icon">⌘</span><strong>Build a project</strong><small id="build-subtitle">Explore a prototype</small><span class="arr">↗</span></button>
+      </div>
+    </div>
+    <div class="composer" id="composer">
+      <div class="prompt-line"><span id="description">Choose what you want to do.</span><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div>
+      <div id="review" hidden><label><input id="consent" type="checkbox"> Send this fixed public task</label><details><summary>Details</summary><p id="scope"></p></details></div>
+      <div class="composer-actions">
+        <button id="voice" class="voice" aria-label="Select a task with voice"><span>◉</span> Voice</button>
+        <span id="voice-status" role="status">Say “research” or “build”</span>
+        <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
+      </div>
+      <div id="status" role="status"></div>
+    </div>
+    <div class="footnote">Browser voice selects a task. You review and send.</div>
+  </section>
+  <section class="workspace-pane" id="workspace-panel" aria-label="Workspace">
+    <div class="workspace-title"><div><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2></div><button id="workspace-close" class="icon workspace-toggle" aria-label="Back to chat">←</button></div>
+    <div class="artifact-nav" aria-label="Artifacts"><button id="sample" class="active">▣ <span>Example</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button></div>
+    <div id="work" hidden>
+      <div class="artifact-title"><div><h3 id="title"></h3><p id="label"></p></div><a id="download" class="icon" aria-label="Download artifact" title="Download artifact">↓</a></div>
+      <div class="artifact-bar"><div class="segmented" role="group" aria-label="Artifact views"><button id="preview" class="active">Preview</button><button id="source">Source</button><button id="receipts">Receipt</button></div><span class="filetype" id="filetype"></span></div>
+      <div id="preview-shell" class="preview-shell" hidden><div class="window-chrome"><i></i><i></i><i></i><span>Phantom preview</span></div><iframe title="Static project preview" id="frame" sandbox="" hidden></iframe></div>
+      <article id="document" hidden></article><pre id="receipt" hidden></pre>
+      <div class="artifact-footer" id="artifact-footer"></div>
+    </div>
+    <div id="empty" class="loading">Opening workspace…</div>
+  </section>
+</main>
+<nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
+<script src="/judge.js" defer></script></body></html>
