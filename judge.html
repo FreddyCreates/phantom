@@ -9,7 +9,7 @@
 <main id="app" data-view="chat">
   <section id="chat-panel" class="chat-pane" aria-label="Conversation">
     <div class="chat-title"><div><span class="eyebrow">YOUR AGENT</span><h2>Today</h2></div><button id="header-details" class="icon" aria-label="About this demo">ⓘ</button></div>
-    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build per session, until the global demo limit is reached.</p><p>No owner data, account, payments or actions. Browser voice may use its speech service; it only selects a task and never sends it.</p></details>
+    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or actions. Browser speech may use its speech provider. The editable transcript stays in this page; only the selected fixed task is sent after review.</p></details>
     <div id="conversation" aria-live="polite">
       <div class="welcome" id="welcome">
         <div class="avatar"><span></span></div>
@@ -19,33 +19,34 @@
       <div id="messages"></div>
       <div class="suggestions" id="suggestions">
         <button id="research" class="action"><span class="action-icon">⌕</span><strong>Research a topic</strong><small>Find real sources</small><span class="arr">↗</span></button>
+        <button id="browser" class="action"><span class="action-icon">▣</span><strong>Use the browser</strong><small id="browser-subtitle">Offline Notes</small><span class="arr">↗</span></button>
         <button id="build" class="action"><span class="action-icon">⌘</span><strong>Build a project</strong><small id="build-subtitle">Explore a prototype</small><span class="arr">↗</span></button>
       </div>
     </div>
     <div class="composer" id="composer">
-      <div class="prompt-line"><span id="description">Choose what you want to do.</span><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div>
+      <div class="draft-line"><input id="voice-draft" type="text" maxlength="160" autocomplete="off" placeholder="Say or type a task…" aria-label="Editable voice draft"><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
       <div id="review" hidden><label><input id="consent" type="checkbox"> Send this fixed public task</label><details><summary>Details</summary><p id="scope"></p></details></div>
       <div class="composer-actions">
         <button id="voice" class="voice" aria-label="Select a task with voice"><span>◉</span> Voice</button>
-        <span id="voice-status" role="status">Say “research” or “build”</span>
+        <span id="voice-status" role="status">Say “research”, “browser” or “build”</span>
         <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
       </div>
       <div id="status" role="status"></div>
     </div>
-    <div class="footnote">Browser voice selects a task. You review and send.</div>
+    <div class="footnote">Review before sending.</div>
   </section>
   <section class="workspace-pane" id="workspace-panel" aria-label="Workspace">
     <div class="workspace-title"><div><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2></div><button id="workspace-close" class="icon workspace-toggle" aria-label="Back to chat">←</button></div>
-    <div class="artifact-nav" aria-label="Artifacts"><button id="sample" class="active">▣ <span>Example</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button></div>
+    <div class="artifact-nav" aria-label="Artifacts"><button id="sample" class="active">▣ <span>Example</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button><button id="live-browser" disabled>▣ <span>Browser</span></button></div>
     <div id="work" hidden>
       <div class="artifact-title"><div><h3 id="title"></h3><p id="label"></p></div><a id="download" class="icon" aria-label="Download artifact" title="Download artifact">↓</a></div>
       <div class="artifact-bar"><div class="segmented" role="group" aria-label="Artifact views"><button id="preview" class="active">Preview</button><button id="source">Source</button><button id="receipts">Receipt</button></div><span class="filetype" id="filetype"></span></div>
       <div id="preview-shell" class="preview-shell" hidden><div class="window-chrome"><i></i><i></i><i></i><span>Phantom preview</span></div><iframe title="Static project preview" id="frame" sandbox="" hidden></iframe></div>
-      <article id="document" hidden></article><pre id="receipt" hidden></pre>
+      <img id="browser-image" alt="Actual offline Notes browser capture" hidden style="width:100%;height:auto;border-radius:10px"><article id="document" hidden></article><pre id="receipt" hidden></pre>
       <div class="artifact-footer" id="artifact-footer"></div>
     </div>
     <div id="empty" class="loading">Opening workspace…</div>
   </section>
 </main>
 <nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
-<script src="/judge.js" defer></script></body></html>
+<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge.js" defer></script></body></html>

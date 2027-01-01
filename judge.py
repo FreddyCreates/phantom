@@ -1,8 +1,9 @@
 """Isolated bounded public Phantom demonstration; no owner service, state or authority."""
-import argparse, contextlib, fcntl, hashlib, json, os, re, secrets, sqlite3, threading, time
+import argparse, base64, contextlib, fcntl, hashlib, json, os, re, secrets, sqlite3, threading, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
+import judge_notes_browser as notes_browser
 from project_artifact import validate_project, manifest, archive, canonical, make_preview
 
 QUERY="durable workflow replay intent logging"
@@ -10,6 +11,7 @@ PROMPT="Build a fictional daily focus dashboard with accessible static layout, n
 MAX_SESSIONS=64
 MAX_RESEARCH=12
 MAX_BUILD=12
+MAX_BROWSER=2
 PREPARED={"title":"Daily focus","summary":"Prepared sample: a fictional workspace for prioritizing three tasks.","files":{
 "index.html":'<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><main><header><small>DAILY WORKSPACE</small><h1>Focus on what matters.</h1><p>One small step at a time.</p></header><section class="card"><strong>01 / Research</strong><p>Compare workflow recovery methods.</p></section><section class="card"><strong>02 / Write</strong><p>Draft the experiment protocol.</p></section><section class="card"><strong>03 / Review</strong><p>Inspect evidence and export the report.</p></section></main><script src="app.js"></script></body></html>',
 "style.css":"body{background:#111b25;color:#edf7ef;padding:20px}main{max-width:760px;margin:auto}h1{font-size:clamp(24px,5vw,46px);margin:12px 0}small{color:#a8f2c3;letter-spacing:3px}.card{border:1px solid #364b52;background:#1b2b36;border-radius:14px;padding:16px;margin:12px 0}.card strong{color:#a8f2c3}.card p{margin:5px 0}",
@@ -43,14 +45,21 @@ class Demo:
         with self.db() as d:return bool(d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone())
     def state(self,sid):
         with self.db() as d:rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
-        return {"model_enabled":bool(self.model),"query":QUERY,"runs":{r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}}
+        runs={r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
+        if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
+        return {"model_enabled":bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs}
+    def browser_image(self,sid):
+        with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
+        if not r:raise Rejected("Completed browser artifact unavailable.",404)
+        return base64.b64decode(json.loads(r["result"])["jpeg"],validate=True)
     def submit(self,sid,kind):
-        if kind not in ("research","build"):raise Rejected("Unknown demo.")
+        if kind not in ("research","build","browser"):raise Rejected("Unknown demo.")
+        if kind=="browser" and not notes_browser.available():raise Rejected("Offline browser runtime unavailable.",503)
         if kind=="build" and not self.model:raise Rejected("Live model disabled. Inspect the explicitly prepared sample instead.",503)
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
             if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():return
-            if d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]>=(MAX_RESEARCH if kind=="research" else MAX_BUILD):raise Rejected("Global demo request budget reached.",429)
+            if d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]>=({"research":MAX_RESEARCH,"build":MAX_BUILD,"browser":MAX_BROWSER}[kind]):raise Rejected("Global demo request budget reached.",429)
             d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"))
         threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
     def run(self,sid,kind):
@@ -64,6 +73,7 @@ class Demo:
                     # Only public source metadata and references, not full copyrighted abstracts.
                     content="# Research source register\n\nQuery: "+QUERY+"\n\n"+references(evidence)+"\n\nBibliographic discovery, not a full-text review or experimental result."
                     result={"title":"Live source register","content":content,"sha256":hashlib.sha256(content.encode()).hexdigest(),"coverage":evidence["coverage"],"count":len(evidence["sources"]),"observed":evidence["observed"]}
+                elif kind=="browser":result=notes_browser.run()
                 else:
                     answer,name,receipt=self.model("build",[{"role":"user","content":PROMPT}],[],None)
                     if receipt.get("reported_cost_usd")!="0" or receipt.get("route")!="openrouter/free":raise ValueError("Unverified zero-cost model")
@@ -79,9 +89,11 @@ def server(demo,port,bind="127.0.0.1",secure=False):
         def send(self,status,value,typ="application/json",extra=None):
             data=value if isinstance(value,bytes) else canonical(value).encode()
             self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)))
-            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=()"}.items():self.send_header(k,v)
+            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=()"}.items():self.send_header(k,v)
             for k,v in (extra or {}).items():self.send_header(k,v)
-            self.end_headers();self.wfile.write(data)
+            self.end_headers()
+            try:self.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError):pass
         def sid(self):
             matches=re.findall(r"(?:^|;\s*)phantom_demo=([a-f0-9]{64})(?:;|$)",self.headers.get("Cookie",""))
             sid=matches[0] if len(matches)==1 else ""
@@ -91,13 +103,14 @@ def server(demo,port,bind="127.0.0.1",secure=False):
             if self.headers.get("Origin") not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")):raise Rejected("Origin mismatch",403)
         def do_GET(self):
             try:
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css")}
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
-                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model)})
+                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model),"browser_enabled":notes_browser.available()})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
+                if self.path=="/api/browser.jpg":return self.send(200,demo.browser_image(self.sid()),"image/jpeg",{"Content-Disposition":"inline; filename=phantom-notes.jpg"})
                 if self.path in ("/api/research.md","/api/build.zip"):
                     kind="research" if self.path.endswith(".md") else "build";r=demo.state(self.sid())["runs"].get(kind,{})
                     if r.get("state")!="complete":raise Rejected("Completed artifact unavailable.",404)

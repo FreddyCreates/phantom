@@ -9,7 +9,9 @@ A voice-first personal agent with a persistent computer workspace, built for Fly
 - Hosted isolated judge room: real Crossref and Europe PMC retrieval returned 11 sources and a hash-verified downloadable Markdown source register.
 - Private fictional connector test: OpenRouter returned `z-ai/glm-5.3:free`, normal completion, 230 input + 7 output tokens, provider-reported cost $0.
 - Longer manuscript and public Build attempts did not complete. The manuscript request received a shared free-provider rate limit; the public Build returned unavailable. No generated artifact is claimed from those attempts. The visible prepared project is explicitly labeled.
-- 25 backend tests passed on Fly; 390px and 1280px browser fixtures passed, including zero idle/terminal-state polling. Actual device microphone recognition remains unverified.
+- 37 backend tests passed on Fly; 390px and 1280px browser fixtures passed, including zero idle/terminal-state polling. Actual device microphone recognition remains unverified.
+- Live judge browser completed an owned, offline Notes workload on actual Chromium on Fly: typed/read back a fixed plan, captured a 35,506-byte JPEG and recovered identical image bytes on another request. SHA-256: `51ff938aad50eee5bf1a0dfecbe348d554e0359499cec5d3d375b219e61c0eb4`. Two lifetime browser jobs are allowed; one was used for release verification.
+- A separate private owner-approved read-only Chromium observation fetched the live Senda V2 home (HTTP 200). It was not a public agent navigation capability.
 
 ## Experience
 - Talk naturally in one persistent conversation. Browser dictation and spoken playback are available with manual transcript review and interruption; keyboard dictation and typing remain available. Browser microphone recognition must be tested on the actual device.
@@ -65,6 +67,19 @@ For a separate public HTTPS origin, bind this new process independently and use 
 
     python judge.py --state /path/to/new-judge-only-directory --port 8081 --bind 0.0.0.0 --secure-cookie
 
-Never expose the owner process, owner capability, or owner state. No payment, signing, external account mutation, arbitrary network navigation, generated code execution or user-controlled search terms are enabled in the judge room. Browser speech recognition is optional and may use the browser's own speech service; it selects only fixed tasks and never submits. Session access uses an HttpOnly SameSite Strict cookie; a session is only created on the first reviewed submission. The persistent lifetime cap is 64 sessions, 12 research calls and 12 optional model calls; restarting does not reset the budget. Interruptions are not silently replayed. The browser polls only while a workload is pending or running; it makes no recurring idle or terminal-state requests.
+Never expose the owner process, owner capability, or owner state. No payment, signing, external account mutation, arbitrary network navigation, generated code execution or user-controlled search terms are enabled in the judge room. Browser speech recognition is optional and may use the browser's own speech service; it selects only fixed tasks and never submits. Session access uses an HttpOnly SameSite Strict cookie; a session is only created on the first reviewed submission. The persistent lifetime cap is 64 sessions, 12 research calls and 12 optional model calls and two fixed offline Notes browser calls; restarting does not reset the budget. Interruptions are not silently replayed. The browser polls only while a workload is pending or running; it makes no recurring idle or terminal-state requests.
 
 Synthetic verification: `python -m unittest -q` and `CHROMIUM_PATH=/path/to/chromium python judge_browser_check.py`. The fixture screenshot above is from the isolated judge-room browser flow with synthetic data. On mobile, Chat and Work are separate one-tap views; selecting a task and confirming it submits the fixed workload. No live provider certification or public deployment is implied by the fixture.
+
+
+## Browser workspace
+
+See [the offline Notes workload](JUDGE_OFFLINE_BROWSER.md). Actual Chromium runs the fixed task and returns its readback and screenshot, not a simulated view.
+
+### Pocket Voice in the judge room
+
+The judge composer uses the same unchanged, MIT-licensed Pocket Voice patient-turn engine as the private workspace (`pocket-turn.js`, exact upstream Git blob `bf446d0117875e6a83678f41500b5be26cbaad25`) and its local `voice-draft.js` adapter. Browser speech recognition requires express permission; the browser may use its own speech service. Revised interim segments replace previous drafts, active speech and incomplete phrases are handled patiently, and interrupted drafts can be continued or edited. The composer offers typed fallback, and only exact fixed task choices may pass through the existing checkbox and explicit send. Recognition, pause, timeout, playback and edits never submit work.
+
+Raw transcript is local to the page and never enters a judge request, stored job or model prompt. No new voice-provider route or paid model call. Completed replies have optional local-device spoken playback when a local voice exists; starting recognition stops playback. Actual device mic recognition/audio playback is not certified by synthetic browser fixtures.
+
+Verification: 37 backend tests with offline Chromium configured, unchanged Pocket engine's Node tests, and 390/1280 browser flows using synthetic split/revised speech, incomplete pauses, draft editing, explicit consent, cancellation, local playback fixture, and continuation into the existing actual offline browser artifact. The original limits and idle-poll behavior remain unchanged.

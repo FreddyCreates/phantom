@@ -23,3 +23,8 @@ judge.css
 test_judge.py
 judge_browser_check.py
 phantom-fixture.png
+judge_notes_browser.py
+test_judge_notes_browser.py
+judge_notes_browser_check.py
+JUDGE_OFFLINE_BROWSER.md
+test_judge_voice.py
