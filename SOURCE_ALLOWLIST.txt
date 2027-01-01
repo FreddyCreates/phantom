@@ -96,3 +96,5 @@ test_judge_session_continuity.py
 judge_session_continuity_browser_check.py
 SESSION-CONTINUITY-REVIEW.md
 FINAL-COMBINED-REVIEW.md
+judge_avatar_motion_browser_check.py
+AVATAR-MOTION-REVIEW.md

@@ -41,8 +41,9 @@ const task={
  build:{prompt:"Build a daily focus dashboard.",scope:"A fixed fictional prototype request goes to the reviewed zero-cost model. The generated code is never executed."}
 };
 let buildMode="single",sitePage="index.html",selectedFile=null,browserOpen=false,serviceOpen=false,homeOpen=true,selectedKind=null,session=false,state=null,selectedArtifact=null,interval=null,activeSpeech=null,modelEnabled=false,buildAvailable=false,buildProvider=null,browserEnabled=false,chatEnabled=false,chatAvailable=false,chatRemaining=5,chatRequest=null,historyChoice=false,historyMarker=null,draftFinalized=true,localIntent=null,recordedModule=null,recorder=null,recordedClip=null,clipPreviewUrl=null,recordGeneration=0,recordingState="idle",transcribing=false,voiceEnabled=false,voiceAvailable=false,voiceRemaining=0,sending=false,sample=null;
-let handsfree=null,hfScope=null,clearingSession=false;const hfActive=()=>!!handsfree?.active();
-const conversationVoice=window.PhantomConversationVoice.createVoiceSession({language:()=>locale,isBusy:()=>!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing,onStatus:({text,playing})=>{$("spoken-status").textContent=text;$("stop-spoken-reply").hidden=!playing;handsfree?.playbackStatus({text,playing})}});
+let handsfree=null,hfScope=null,clearingSession=false;
+let presenceSpeaking=false,presenceTerminal=null,presenceTimer=null;const hfActive=()=>!!handsfree?.active();
+const conversationVoice=window.PhantomConversationVoice.createVoiceSession({language:()=>locale,isBusy:()=>!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing,onStatus:({text,playing})=>{$("spoken-status").textContent=text;$("stop-spoken-reply").hidden=!playing;presenceSpeaking=playing;handsfree?.playbackStatus({text,playing});updatePresence()}});
 $("spoken-replies").onchange=()=>{if(hfActive())handsfree.stop("Conversation stopped; use manual spoken replies.");const value=conversationVoice.setSpokenReplies($("spoken-replies").checked);$("spoken-status").textContent=value?"Only new replies you explicitly send. On-device voice.":"Spoken replies off."};
 $("stop-spoken-reply").onclick=()=>{if(hfActive())handsfree.stop("Conversation stopped.");else conversationVoice.interrupt()};
 const call=async(path,body)=>{const r=await fetch(path,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const data=await r.json();if(!r.ok){const e=Error(data.error||"Request unavailable");e.status=r.status;throw e}return data};
@@ -73,9 +74,26 @@ function showKind(k,keepDraft=false){
  updateSend()
 }
 function lengthOk(){return new TextEncoder().encode($("voice-draft").value.trim()).length<=4096}
+
+const PRESENCE_LABELS={idle:"Phantom ready",listening:"Phantom listening",connecting:"Opening microphone",transcribing:"Transcribing the approved recording",review:"Waiting for your review",submitting:"Submitting reviewed request",thinking:"Model responding",research:"Research in progress",build:"Building a project",browser:"Browser capture in progress",speaking:"Phantom speaking",complete:"Work completed",error:"Request did not complete"};
+function updatePresence(){
+ const root=$("phantom-presence");if(!root)return;
+ const phase=hfActive()?handsfree.phase():null,runs=state?.runs||{},busy=k=>["running","pending"].includes(runs[k]?.state),chatBusy=(state?.chat_turns||[]).some(t=>["running","pending"].includes(t.state));
+ const activity=presenceSpeaking?"speaking":phase==="listening"||activeSpeech||recordingState==="recording"?"listening":phase==="requesting"||recordingState==="requesting"?"connecting":phase==="transcribing"||transcribing?"transcribing":phase==="review"||recordedClip?"review":busy("build")?"build":busy("research")?"research":busy("browser")?"browser":chatBusy||phase==="waiting"?"thinking":sending||phase==="sending"?"submitting":presenceTerminal||"idle";
+ if(root.dataset.activity===activity)return;
+ root.dataset.activity=activity;document.body.dataset.phantomActivity=activity;root.setAttribute("aria-label",PRESENCE_LABELS[activity]);root.title=PRESENCE_LABELS[activity];
+}
+function observePresence(previous,priorChat,next){
+ const terminal=["complete","unavailable","interrupted","uncertain"];
+ const changed=Object.entries(next.runs||{}).filter(([k,v])=>(previous[k]&&previous[k].state!==v.state||!previous[k]&&sending)&&terminal.includes(v.state)).map(([,v])=>v.state);
+ for(const turn of next.chat_turns||[]){const prior=priorChat.find(t=>t.request_id===turn.request_id);if((prior&&prior.state!==turn.state||!prior&&sending)&&terminal.includes(turn.state))changed.push(turn.state)}
+ if(!changed.length)return;
+ presenceTerminal=changed.every(v=>v==="complete")?"complete":"error";clearTimeout(presenceTimer);presenceTimer=setTimeout(()=>{presenceTerminal=null;updatePresence()},2400);updatePresence();
+}
+
 function updateSend(){
  const described=selectedKind==="described",topic=selectedKind==="research-topic",run=state?.runs[described?"build":topic?"research":selectedKind],chat=selectedKind==="chat",pending=(state?.chat_turns||[]).some(t=>t.state==="pending"||t.state==="running");
- $("run").disabled=hfActive()||!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!!laneReason(selectedKind)||!$("consent").checked||!!run||((topic||described)&&!draftFinalized)||(topic&&(!researchTopic($("voice-draft").value)||new TextEncoder().encode(researchTopic($("voice-draft").value)).length>400))||(described&&(!buildAvailable||buildProvider!=="muse-spark-1.3"||!$("voice-draft").value.trim()||new TextEncoder().encode($("voice-draft").value.trim()).length>1600))||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()));syncHandsfreeUi()
+ $("run").disabled=hfActive()||!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!!laneReason(selectedKind)||!$("consent").checked||!!run||((topic||described)&&!draftFinalized)||(topic&&(!researchTopic($("voice-draft").value)||new TextEncoder().encode(researchTopic($("voice-draft").value)).length>400))||(described&&(!buildAvailable||buildProvider!=="muse-spark-1.3"||!$("voice-draft").value.trim()||new TextEncoder().encode($("voice-draft").value.trim()).length>1600))||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()));syncHandsfreeUi();updatePresence()
 }
 $("research").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for research review.");if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("research-topic",true);$("voice-draft").focus()};$("browser").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for task review.");showKind("browser")};
 $("build").onclick=()=>{if(hfActive())handsfree.stop("Conversation paused for project review.");if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("described",true);$("voice-draft").focus()};
@@ -98,7 +116,7 @@ function renderConversation(){const runs=state?.runs||{},chats=state?.chat_turns
  if(names.length||chats.length)$("conversation").scrollTop=$("conversation").scrollHeight;updateSend()
 }
 function clearSessionView(){
- clearingSession=true;if(hfActive())handsfree.stop("Session ended. Conversation stopped.");
+ clearingSession=true;presenceTerminal=null;presenceSpeaking=false;clearTimeout(presenceTimer);if(hfActive())handsfree.stop("Session ended. Conversation stopped.");
  session=false;state=null;historyChoice=false;historyMarker=null;chatRequest=null;localIntent=null;
  if(activeSpeech)activeSpeech.abort();discardRecording();conversationVoice.reset();$("spoken-replies").checked=false;$("include-history").checked=false;
  clearTimeout(interval);interval=null;previewSequence++;clearPreviewTimer();selectedArtifact=null;selectedFile=null;sourceText="";sitePage="index.html";$("open-built-site").hidden=true;$("open-built-site").removeAttribute("href");$("site-page-picker").hidden=true;
@@ -117,7 +135,7 @@ async function refresh(){
   session=true;setModel(next.model_enabled,next.build_provider,next.build_available);setBrowser(next.browser_enabled);
   const previous=state?.runs||{},priorChat=state?.chat_turns||[],priorTimeline=state?.timeline||[];
   if(historyMarker&&historyMarker!==next.history_scope){historyChoice=false;historyMarker=null;$("include-history").checked=false}
-  state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);applyLanes(next.lanes);
+  state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);applyLanes(next.lanes);observePresence(previous,priorChat,next);
   if(JSON.stringify(previous)!==JSON.stringify(next.runs)||JSON.stringify(priorChat)!==JSON.stringify(next.chat_turns)||JSON.stringify(priorTimeline)!==JSON.stringify(next.timeline||[])||!Object.keys(next.runs).length)renderConversation();else updateSend();
   if(hfActive()){if(hfScope&&hfScope!==next.history_scope)handsfree.stop("Guest session changed. Start again.");else handsfree.observe(next.chat_turns)}else conversationVoice.acceptTurns(next.chat_turns);renderWorkHome();if(browserOpen)renderBrowserWorkspace();
   for(const name of Object.keys(next.runs)){if(next.runs[name].state==="complete"&&previous[name]?.state!=="complete"){$("work-dot").hidden=false;if(!serviceOpen&&(homeOpen||(browserOpen&&name==="browser")))openArtifact(name,false);if(selectedKind===name||(selectedKind==="described"&&name==="build"))statusText("Work is ready.")}}
