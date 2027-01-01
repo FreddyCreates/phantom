@@ -155,7 +155,7 @@ def server(demo,port,bind="127.0.0.1",secure=False):
             if self.headers.get("Origin") not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")):raise Rejected("Origin mismatch",403)
         def do_GET(self):
             try:
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript")}
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":

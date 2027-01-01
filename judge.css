@@ -21,3 +21,21 @@ body{background:#090909}.app-header{background:#0a0a0a}.brand-mark{width:31px;he
 .spoken-preference{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;color:var(--muted);font-size:11px;padding:4px 0}.spoken-preference label{display:flex;align-items:center;gap:5px}.spoken-preference #spoken-status:empty{display:none}.spoken-preference #spoken-status{flex-basis:100%;color:var(--accent)}
 
 #clip-preview{width:100%;height:36px;max-width:100%}
+/* Phantom character identity. Smoked, restrained reflections; no layout shifts. */
+body{background:radial-gradient(ellipse at 26% 0%,#171918 0,transparent 43%),#090909}
+.app-header{background:linear-gradient(180deg,#191a19e8,#0c0d0ce6);border-bottom-color:#323332}
+.brand-character{width:36px;height:36px;flex:none;display:block;object-fit:contain;border:1px solid #4b514d;border-radius:11px;background:linear-gradient(140deg,#323b35,#111413 60%);box-shadow:inset 0 1px 0 #a2b6a31c,0 2px 9px #0006}
+.chat-pane,.workspace-pane{background:linear-gradient(145deg,#1b1d1b80 0%,#101110e8 33%,#101010 100%);box-shadow:inset 0 1px 0 #ffffff0c,0 10px 30px #0003;border-color:#303330}
+.workspace-pane{background:linear-gradient(145deg,#181a1980,#0e0f0e 30%);box-shadow:inset 0 1px 0 #ffffff0a}
+.action,.service-grid button{background:linear-gradient(165deg,#2a2c2acc,#181918 65%);border-color:#373a37;box-shadow:inset 0 1px 0 #ffffff0b}
+.composer{background:linear-gradient(160deg,#272927c9,#151615 42%);border-color:#404440;box-shadow:inset 0 1px 0 #ffffff14,0 6px 14px #0004}
+.session-pill{background:linear-gradient(180deg,#242624dd,#141514);border-color:#343834}
+.welcome-identity{display:flex;align-items:center;gap:8px;min-width:0}.welcome-copy{flex:1;min-width:0}
+.welcome-character{width:108px;height:108px;flex:none;object-fit:contain;filter:drop-shadow(0 6px 10px #0008)}
+.welcome h1{font-size:clamp(32px,3.5vw,47px);letter-spacing:-2px}
+.agent-author{display:flex;align-items:center;gap:7px}.agent-author img{width:23px;height:23px;object-fit:contain;border:1px solid #434e47;border-radius:7px;background:linear-gradient(135deg,#292f2a,#101411)}
+.mobile-nav{background:#111411ee;border-color:#353935}
+@supports(backdrop-filter:blur(12px)){.mobile-nav,.app-header{backdrop-filter:blur(12px)}}
+@media(max-width:850px){.brand-character{width:32px;height:32px;border-radius:9px}.chat-pane,.workspace-pane{background:transparent;box-shadow:none}.welcome-character{width:82px;height:82px}.welcome h1{font-size:clamp(29px,9vw,42px);letter-spacing:-1.6px}.welcome-identity{gap:6px}.welcome-copy p{max-width:240px}}
+@media(max-width:360px){.brand{gap:7px}.brand-character{width:28px;height:28px}.welcome-character{width:68px;height:68px}.welcome h1{font-size:31px}.session-pill{padding:6px 8px}}
+@media(max-height:680px) and (max-width:850px){.welcome-character{width:64px;height:64px}.welcome h1{font-size:29px}}

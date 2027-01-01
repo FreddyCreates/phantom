@@ -61,6 +61,9 @@ test_judge_persona.py
 test_judge_described_build_cap.py
 judge_design_ast.py
 test_judge_design_ast.py
+phantom-avatar.webp
+phantom-character.webp
+judge_character_browser_check.py
 ENGINEERING.md
 RUNTIME_SOURCE_SHA256.json
 phantom-cover.jpg
