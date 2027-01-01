@@ -8,7 +8,7 @@
 
 Phantom connects conversation to a working space for research, software source and the files that come out of a task. Talk or type a request, review it, follow the work, and return to the result later.
 
-[Open Phantom](https://phantom-judge--sprite-sentinel--default--itsnotai-labs.sprites.app/) · Built on Fly Sprites for Hack-mas 2026
+[Open Phantom](https://phantom-judge--sprite-sentinel--default--itsnotai-labs.sprites.app/) · Built on Fly Sprites for Hack-mas 2026 · [January 1 live release verification](LIVE-RELEASE-20270101.md)
 
 ## What you can do
 
