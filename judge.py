@@ -1,11 +1,15 @@
 """Isolated bounded public Phantom demonstration; no owner service, state or authority."""
-import argparse, base64, contextlib, fcntl, hashlib, json, os, re, secrets, sqlite3, threading, time
+import argparse, base64, contextlib, fcntl, hashlib, hmac, json, os, re, secrets, sqlite3, threading, time
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
-from judge_muse import ChatLedger, MuseAdapter, ChatRejected
+from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID
 from project_artifact import validate_project, manifest, archive, canonical, make_preview
+
+def history_scope(sid):
+    # Non-authorizing marker binding a reviewed choice to the current cookie.
+    return hashlib.sha256(("phantom-history-scope/v1:"+sid).encode()).hexdigest()
 
 QUERY="durable workflow replay intent logging"
 PROMPT="Build a fictional daily focus dashboard with accessible static layout, no external dependencies."
@@ -51,7 +55,7 @@ class Demo:
             chat=self.chat.state(d,sid)
         runs={r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
-        return {"model_enabled":bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs,**chat}
+        return {"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":chat["chat_available"] if self.chat.model else bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs,"history_scope":history_scope(sid),**chat}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
         if not r:raise Rejected("Completed browser artifact unavailable.",404)
@@ -59,17 +63,26 @@ class Demo:
     def submit(self,sid,kind):
         if kind not in ("research","build","browser"):raise Rejected("Unknown demo.")
         if kind=="browser" and not notes_browser.available():raise Rejected("Offline browser runtime unavailable.",503)
-        if kind=="build" and not self.model:raise Rejected("Live model disabled. Inspect the explicitly prepared sample instead.",503)
+        if kind=="build" and not (self.chat.model or self.model):raise Rejected("Live model disabled. Inspect the explicitly prepared sample instead.",503)
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
             if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():return
             if d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]>=({"research":MAX_RESEARCH,"build":MAX_BUILD,"browser":MAX_BROWSER}[kind]):raise Rejected("Global demo request budget reached.",429)
+            if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid)
             d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"))
         threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
     def run(self,sid,kind):
+        if kind=="build":
+            with self.db() as d:paid=d.execute("SELECT 1 FROM judge_chat_turns WHERE session=? AND request_id=? AND kind='build'",(sid,BUILD_ID)).fetchone()
+            if paid:self.chat.run(sid,BUILD_ID);return
+            if self.chat.model:
+                with self.db() as d:d.execute("UPDATE runs SET state='unavailable',result=? WHERE session=? AND kind='build' AND state='pending'",(canonical({"message":"Build reservation unavailable. No model fallback."}),sid))
+                return
         # One shared worker per process, no repeat after interruption; every admission consumes lifetime budget.
         with self.lock:
-            with self.db() as d:d.execute("UPDATE runs SET state='running' WHERE session=? AND kind=? AND state='pending'",(sid,kind))
+            with self.db() as d:
+                changed=d.execute("UPDATE runs SET state='running' WHERE session=? AND kind=? AND state='pending'",(sid,kind)).rowcount
+                if changed!=1:return
             try:
                 if kind=="research":
                     evidence=self.search(QUERY)
@@ -113,7 +126,7 @@ def server(demo,port,bind="127.0.0.1",secure=False):
                 if self.path=="/api/sample":
                     p=validate_project(canonical(PREPARED))
                     with demo.db() as d: availability=demo.chat.state(d,"")
-                    return self.send(200,{"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
+                    return self.send(200,{"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":availability["chat_available"] if demo.chat.model else bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path=="/api/browser.jpg":return self.send(200,demo.browser_image(self.sid()),"image/jpeg",{"Content-Disposition":"inline; filename=phantom-notes.jpg"})
@@ -137,8 +150,11 @@ def server(demo,port,bind="127.0.0.1",secure=False):
                     except Rejected:sid=demo.session()
                     return self.send(200,{"ok":True},"application/json",{"Set-Cookie":"phantom_demo="+sid+"; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if secure else "")})
                 if self.path=="/api/chat":
-                    if not isinstance(body,dict) or set(body)!={"request_id","text","include_history","consent"} or body["consent"] is not True:raise Rejected("Review the text and consent first.")
+                    if not isinstance(body,dict) or set(body) not in ({"request_id","text","include_history","consent"},{"request_id","text","include_history","consent","history_scope"}) or body["consent"] is not True:raise Rejected("Review the text and consent first.")
                     sid=self.sid()
+                    if body["include_history"] is True:
+                        marker=body.get("history_scope")
+                        if not isinstance(marker,str) or not hmac.compare_digest(marker,history_scope(sid)):raise Rejected("Review the history choice for this session again.",403)
                     if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"]):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
                     return self.send(202,{"ok":True,"request_id":body["request_id"]})
                 if self.path=="/api/run":

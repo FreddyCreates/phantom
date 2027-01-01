@@ -31,3 +31,5 @@ test_judge_voice.py
 judge_muse.py
 test_judge_muse.py
 judge_chat_browser_check.py
+test_judge_muse_build.py
+judge_muse_build_browser_check.py

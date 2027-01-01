@@ -1,6 +1,6 @@
 """Bounded, server-side Meta text chat and durable judge-only micro-USD holds."""
 import hashlib,json,math,re,time,urllib.request
-from project_artifact import canonical
+from project_artifact import canonical, validate_project, manifest, make_preview, InvalidProject
 MODEL="muse-spark-1.3"
 URL="https://api.meta.ai/v1/chat/completions"
 MAX_INPUT_BYTES=4096
@@ -11,6 +11,9 @@ RESERVE=20_000
 CAP=5_000_000
 MAX_TURNS=5
 MAX_ADMISSIONS=250
+BUILD_ID="fixed-build-v1"
+BUILD_PROMPT="Create a compact, fictional daily-focus dashboard with a heading, three task cards, a simple local layout and no network dependencies."
+BUILD_DEVELOPER="Return only one strict JSON object with keys title, summary, files. files must contain exactly index.html, style.css, app.js as complete short strings. Use a small accessible static local prototype. Keep total response short, under 800 tokens if possible. No markdown fences, external resources, remote requests, tracking, credentials, shell, financial actions, or deployment. Scripts will not be executed. Never claim execution."
 # Rates in hundredths of a micro-dollar per token; ceil once at the receipt.
 RATE_INPUT=125
 RATE_CACHED=125 # conservative full input rate; cache discount not assumed
@@ -96,11 +99,13 @@ class ChatLedger:
              PRIMARY KEY(session,request_id), FOREIGN KEY(session) REFERENCES sessions(id));
              CREATE TABLE IF NOT EXISTS judge_chat_gate(id INTEGER PRIMARY KEY CHECK(id=1),blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));
              INSERT OR IGNORE INTO judge_chat_gate VALUES(1,0);""")
+            columns={r["name"] for r in d.execute("PRAGMA table_info(judge_chat_turns)")}
+            if "kind" not in columns:d.execute("ALTER TABLE judge_chat_turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','build'))")
             d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Interrupted; not automatically replayed.' WHERE state IN ('pending','running')")
     def count(self,d):
         return d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
     def state(self,d,sid):
-        rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+        rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
         n,spent=self.count(d);blocked=bool(d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0])
         result=[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]
         return {"chat_enabled":bool(self.model),"chat_available":bool(self.model) and not blocked and n<MAX_ADMISSIONS and spent+RESERVE<=CAP,"chat_remaining":max(0,MAX_TURNS-len(rows)),"chat_turns":result}
@@ -115,7 +120,7 @@ class ChatLedger:
                 return False
             if not self.model:raise ChatRejected("Conversation model unavailable.",503)
             if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Conversation service paused.",503)
-            own=d.execute("SELECT prompt,answer,state FROM judge_chat_turns WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+            own=d.execute("SELECT prompt,answer,state FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
             if len(own)>=MAX_TURNS:raise ChatRejected("Demo conversation allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One conversation turn at a time.",409)
             n,spent=self.count(d)
@@ -124,29 +129,62 @@ class ChatLedger:
             messages=messages_for(prompt,history)
             d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created) VALUES(?,?,?,?,?,'pending',?,?)",(sid,request_id,prompt,int(include_history),canonical(messages),RESERVE,int(time.time())))
         return True
+    def reserve_build(self,d,sid):
+        # Caller holds the same BEGIN IMMEDIATE as the fixed runs admission.
+        # A build is one additional charge in the same ledger, not a chat turn.
+        if not self.model:raise ChatRejected("Build model unavailable.",503)
+        if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
+        n,spent=self.count(d)
+        if n>=MAX_ADMISSIONS or spent+RESERVE>CAP:raise ChatRejected("Demo model budget reached.",429)
+        messages=[{"role":"developer","content":BUILD_DEVELOPER},{"role":"user","content":BUILD_PROMPT}]
+        d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'build')",(sid,BUILD_ID,BUILD_PROMPT,canonical(messages),RESERVE,int(time.time())))
     def run(self,sid,request_id):
         with self.worker_lock:
             with self.db() as d:
                 d.execute("BEGIN IMMEDIATE")
-                if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:
-                    d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Conversation service paused.' WHERE session=? AND request_id=? AND state='pending'",(sid,request_id));return
-                row=d.execute("SELECT messages FROM judge_chat_turns WHERE session=? AND request_id=? AND state='pending'",(sid,request_id)).fetchone()
+                row=d.execute("SELECT messages,kind FROM judge_chat_turns WHERE session=? AND request_id=? AND state='pending'",(sid,request_id)).fetchone()
                 if not row:return
+                build=row["kind"]=="build"
+                if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0] or not self.model:
+                    d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Model service paused.' WHERE session=? AND request_id=? AND state='pending'",(sid,request_id))
+                    if build:d.execute("UPDATE runs SET state='unavailable',result=? WHERE session=? AND kind='build' AND state='pending'",(canonical({"message":"Build model paused. No artifact fabricated."}),sid))
+                    return
+                if build:
+                    claimed=d.execute("UPDATE runs SET state='running' WHERE session=? AND kind='build' AND state='pending'",(sid,)).rowcount
+                    if claimed!=1:
+                        d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Build admission could not be reconciled.' WHERE session=? AND request_id=?",(sid,request_id));return
                 d.execute("UPDATE judge_chat_turns SET state='running' WHERE session=? AND request_id=?",(sid,request_id))
             try:
                 result=self.model(json.loads(row["messages"]))
-                # The adapter owns provider validation. Recheck cost and identity
-                # at the settlement boundary; never accept a fake decimal total.
+                # The adapter owns provider validation. Recheck exact cost and
+                # identity at settlement. One integer ledger for both workloads.
                 receipt=result["receipt"];cost=receipt["micro_usd"]
-                if (receipt.get("provider")!="Meta Model API" or receipt.get("model")!=MODEL or type(cost) is not int or not 0<=cost<=RESERVE or result.get("state") not in ("complete","unavailable")):raise Uncertain("Invalid receipt")
+                if receipt.get("provider")!="Meta Model API" or receipt.get("model")!=MODEL or type(cost) is not int or not 0<=cost<=RESERVE or result.get("state") not in ("complete","unavailable"):raise Uncertain("Invalid receipt")
                 computed=usage_cost({"prompt_tokens":receipt.get("prompt_tokens"),"completion_tokens":receipt.get("completion_tokens"),"total_tokens":receipt.get("total_tokens"),"prompt_tokens_details":{"cached_tokens":receipt.get("cached_tokens")},"completion_tokens_details":{"reasoning_tokens":receipt.get("reasoning_tokens")}})
                 if computed["micro_usd"]!=cost:raise Uncertain("Receipt cost mismatch")
+                status=result["state"];answer=result["answer"];error=result["error"];artifact=None
+                if build:
+                    if status=="complete":
+                        try:
+                            project=validate_project(answer)
+                            artifact={"project":project,"manifest":manifest(project),"preview":make_preview(project),"model":MODEL,"receipt":receipt}
+                        except (InvalidProject,ValueError,TypeError):
+                            status="unavailable";error="Build output did not match the static source contract. No project created."
+                    if status!="complete":artifact={"message":error or "No usable static project was returned.","receipt":receipt}
+                    answer=None # Project source belongs only to its artifact, not chat history.
                 with self.db() as d:
-                    d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=? WHERE session=? AND request_id=? AND state='running'",(result["state"],cost,result["answer"],canonical(receipt),result["error"],sid,request_id))
+                    d.execute("BEGIN IMMEDIATE")
+                    changed=d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=? WHERE session=? AND request_id=? AND state='running'",(status,cost,answer,canonical(receipt),error,sid,request_id)).rowcount
+                    if changed!=1:raise Uncertain("Ledger reservation lost")
+                    if build:
+                        finished=d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind='build' AND state='running'",(status,canonical(artifact),sid)).rowcount
+                        if finished!=1:raise Uncertain("Build artifact admission lost")
             except Uncertain:
                 with self.db() as d:
                     d.execute("UPDATE judge_chat_gate SET blocked=1 WHERE id=1")
                     d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Provider usage or provenance could not be verified. Turn not replayed.' WHERE session=? AND request_id=? AND state='running'",(sid,request_id))
+                    if build:d.execute("UPDATE runs SET state='unavailable',result=? WHERE session=? AND kind='build' AND state='running'",(canonical({"message":"Provider usage or provenance could not be verified. Build not replayed."}),sid))
             except Exception:
                 with self.db() as d:
                     d.execute("UPDATE judge_chat_turns SET state='uncertain',error='The provider did not complete reliably. Turn not replayed.' WHERE session=? AND request_id=? AND state='running'",(sid,request_id))
+                    if build:d.execute("UPDATE runs SET state='unavailable',result=? WHERE session=? AND kind='build' AND state='running'",(canonical({"message":"Build did not complete reliably; no artifact fabricated."}),sid))

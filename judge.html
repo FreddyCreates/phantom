@@ -25,7 +25,7 @@
     </div>
     <div class="composer" id="composer">
       <div class="draft-line"><textarea id="voice-draft" rows="1" maxlength="4096" autocomplete="off" placeholder="Ask Phantom anything…" aria-label="Editable voice or text draft"></textarea><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
-      <div id="review" hidden><label><input id="consent" type="checkbox"> <span id="consent-text">Send this fixed public task</span></label><details><summary>Details</summary><p id="scope"></p><label id="history-option" hidden><input id="include-history" type="checkbox"> Include earlier turns in this session</label></details></div>
+      <div id="review" hidden><label><input id="consent" type="checkbox"> <span id="consent-text">Send this fixed public task</span></label><details><summary>Details</summary><p id="scope"></p></details></div><label id="history-option" class="history-option" hidden><input id="include-history" type="checkbox"> Include earlier turns in this session</label>
       <div class="composer-actions">
         <button id="voice" class="voice" aria-label="Select a task with voice"><span>◉</span> Voice</button>
         <span id="voice-status" role="status">Talk or choose a tool</span>

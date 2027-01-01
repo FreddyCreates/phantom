@@ -120,5 +120,15 @@ class LedgerTests(unittest.TestCase):
     if turns and turns[0]["state"]=="complete":break
     time.sleep(.02)
    self.assertEqual(turns[0]["state"],"complete");self.assertEqual(req("/api/state",sid=self.b)[1]["chat_turns"],[])
+   marker=req("/api/state",sid=self.a)[1]["history_scope"];other=req("/api/state",sid=self.b)[1]["history_scope"]
+   follow={**body,"request_id":"b"*32,"text":"follow","include_history":True}
+   self.assertEqual(req("/api/chat",follow,self.a)[0],403)
+   self.assertEqual(req("/api/chat",{**follow,"history_scope":other},self.a)[0],403)
+   self.assertEqual(req("/api/chat",{**follow,"history_scope":marker},self.a)[0],202)
+   for _ in range(50):
+    t=req("/api/state",sid=self.a)[1]["chat_turns"]
+    if len(t)==2 and t[1]["state"]=="complete":break
+    time.sleep(.02)
+   self.assertEqual(len(self.calls[-1]),4)
   finally:srv.shutdown();srv.server_close()
 if __name__=="__main__":unittest.main()

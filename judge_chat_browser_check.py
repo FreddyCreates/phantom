@@ -29,15 +29,18 @@ with tempfile.TemporaryDirectory() as tmp:
    assert len(calls[-1])==2
    # Follow-up history only after explicit opt-in of same anonymous session.
    page.locator("#voice-draft").fill("What about tomorrow?")
-   page.locator("#review details summary").click();page.locator("#include-history").check();page.locator("#consent").check();page.locator("#run").click()
+   expect(page.locator("#include-history")).to_be_visible();expect(page.locator("#include-history")).not_to_be_checked();page.locator("#include-history").check();page.locator("#consent").check();page.locator("#run").click()
    expect(page.get_by_text("What about tomorrow?",exact=True)).to_be_visible(timeout=12000)
    expect(page.locator(".model-receipt")).to_have_count(2,timeout=12000)
    assert len(calls[-1])==4 and calls[-1][1]["content"]=="How should I organize my work today?"
-   sent=[json.loads(b) for u,b in requests if u.endswith("/api/chat")];assert len(sent)==2 and sent[1]["include_history"] is True
+   sent=[json.loads(b) for u,b in requests if u.endswith("/api/chat")];assert len(sent)==2 and sent[1]["include_history"] is True and len(sent[1]["history_scope"])==64
+   page.locator("#voice-draft").fill("Another follow-up");expect(page.locator("#include-history")).to_be_visible();expect(page.locator("#include-history")).to_be_checked()
+   page.locator("#voice-draft").fill("A revised follow-up");expect(page.locator("#include-history")).to_be_checked()
+   page.locator("#clear").click()
    n=len([u for u,b in requests if u.endswith("/api/state")]);page.wait_for_timeout(2200);assert len([u for u,b in requests if u.endswith("/api/state")])==n
    expect(page.get_by_text("For tomorrow, carry forward the unfinished priority, block a focused hour, and leave time to review the result.",exact=True)).to_be_visible();page.locator("#provider-status").evaluate("(e)=>e.textContent='Fixture demo'");page.screenshot(path=f"/tmp/phantom-muse-chat-fixture-{w}.png")
    page.reload();expect(page.get_by_text("What about tomorrow?",exact=True)).to_be_visible(timeout=12000)
-   expect(page.locator(".model-receipt")).to_have_count(2);assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+   expect(page.locator(".model-receipt")).to_have_count(2);page.locator("#voice-draft").fill("After reload");expect(page.locator("#include-history")).to_be_visible();expect(page.locator("#include-history")).not_to_be_checked();assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
    assert not errors,errors;assert all(u.startswith("http://127.0.0.1:") for u,b in requests)
    page.close();print("PASS",w,"real UI consent, text-only Muse fixture, provenance receipt, owned history, reload, idle stop, no external requests")
   browser.close()
