@@ -4,11 +4,17 @@
   <img src="phantom-cover.jpg" alt="Phantom — conceptual brand illustration" width="100%">
 </p>
 
-**Your personal work agent, on its own persistent computer.**
+**Your personal work agent, with a persistent workspace.**
 
 Phantom connects conversation to a working space for research, software source and the files that come out of a task. Talk or type a request, review it, follow the work, and return to the result later.
 
-[Open Phantom](https://phantom-judge--sprite-sentinel--default--itsnotai-labs.sprites.app/) · Built on Fly Sprites for Hack-mas 2026 · [January 1 live release verification](LIVE-RELEASE-20270101.md)
+[Open Phantom](https://phantom-judge--sprite-sentinel--default--itsnotai-labs.sprites.app/) · Built on Fly Sprites for Hack-mas 2026 · [Changelog](CHANGELOG.md) · [Initial live verification](LIVE-RELEASE-20270101.md)
+
+## Latest live update · January 1, 2027
+
+Phantom now has a simpler composer: **+ · message · Voice · send**. Use + to add an image to Work, research a topic, or build a project; optional tools stay folded away. In Work, search saved files and citations across your guest session, reopen the original artifact, and inspect actual task activity. A partial result stays marked partial; an interrupted task does not automatically replay.
+
+[See the current release and what was verified](CHANGELOG.md#january-1-2027--workspace-and-composer-update).
 
 ## What you can do
 
@@ -16,7 +22,7 @@ Phantom connects conversation to a working space for research, software source a
 - **Research a topic.** Give it a public scholarly topic; it queries Crossref and Europe PMC, creates a real cited source register, and saves a downloadable Markdown file.
 - **Build a project.** Describe a small static HTML/CSS project rather than select a sample. Phantom asks the model for a structured original design and compiles it into validated source. Inspect the inert preview and source tree, then download a verified ZIP. This is a static website builder, not arbitrary code execution.
 - **Work with voice.** Record locally, review the clip and transcription, send the editable request, and optionally hear replies using device speech. An approved transcription connector is optional; browser-native playback is separate.
-- **Return to completed work.** The right workspace keeps tasks, source, artifacts and receipts available across a session. Desktop and mobile share the same task model.
+- **Find and return to your work.** Search saved file names, retained text, source citations and image names in Work, then reopen the exact file or artifact. Task activity shows recorded status changes; results stay scoped to the same guest session. Desktop and mobile share the same task model.
 - **Continue to Senda.** Reviewed service handoffs open real travel eSIM, wallet, swap, send and payment pages in Senda. Transactions and signatures remain entirely with the user.
 
 The runtime can run on Fly Sprites or locally. Reviewed model connector calls can use the Sprite connector rather than placing credentials in the application source.
@@ -48,7 +54,7 @@ python judge.py --state ./private-judge-state --port 8081
 
 Do not publish owner capabilities, real user state, connector credentials, or unreviewed deployment configuration.
 
-## Integrated workspace update (review candidate)
+## Integrated workspace foundations
 
 - Full 2–5 page static sites with local assets, source files, downloadable ZIP and session-bound Open Site navigation. External hosting remains a separate reviewed step.
 - A 36-language interface selector, four right-to-left layouts, and a selected-language model hint; provider language fluency is not certified by interface coverage.
@@ -66,4 +72,4 @@ These integrations preserve existing guest and shared model caps; they do not gr
 - **Saved work.** Scoped chats and selected artifacts reopen, including user-reviewed image uploads (PNG/JPEG, normalized server-side; no model vision or encrypted-vault claim), downloadable research source/PDF where supported and verified multipage site files.
 - **Portable local website preview.** Download the Node preview ZIP, extract it, run `node preview.mjs` on a computer with Node 20+, and open `http://127.0.0.1:4173/`. Pages, CSS and local assets are verified at startup. This is a bounded local preview, not a hosted deployment; no extra app backend or infrastructure is required.
 
-See [public source verification](PUBLIC-SOURCE-RELEASE.md). This is a source release, not a claim that a hosted service has been updated. Model and transcription providers are disabled by default; `--enable-agent-plans` is opt-in with an existing reviewed model connector. Use a separate empty local guest database and review all generated output before external publication.
+See [the earlier public source verification](PUBLIC-SOURCE-RELEASE.md) and [current live release changelog](CHANGELOG.md). The previous source verification is a historical snapshot, while the changelog identifies the features subsequently observed live. Model and transcription providers are disabled by default for a new local installation; `--enable-agent-plans` is opt-in with an existing reviewed model connector. Use a separate empty local guest database and review all generated output before external publication.
