@@ -40,17 +40,23 @@
         <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
       </div>
       <div id="composer-tools" class="composer-tools" hidden aria-label="Available tools and voice options">
-        <div class="tool-menu-heading"><strong>Tools</strong><button type="button" id="tools-close" class="tiny" aria-label="Close tools">×</button></div>
-        <div class="tool-menu-list">
-          <button type="button" data-tool-target="research"><span>⌕</span><strong>Research</strong><small>Public scholarly sources</small></button>
-          <button type="button" data-tool-target="web"><span>◎</span><strong>Public page</strong><small>Supported read-only pages</small></button>
-
-          <button type="button" data-tool-target="build"><span>⌘</span><strong>Project</strong><small>Create a static site or app</small></button>
-          <button type="button" id="attach-image"><span>▧</span><strong>Add image</strong><small>Local preview · not sent</small></button><button type="button" data-tool-target="workspace-home"><span>◫</span><strong>Work & files</strong><small>Saved artifacts and projects</small></button>
-          <button type="button" data-tool-target="services"><span>◇</span><strong>Services</strong><small>Open reviewed service links</small></button>
-          <button type="button" data-tool-target="browser"><span>▤</span><strong>Notes</strong><small>Local reading plan</small></button>
+        <div class="tool-menu-heading"><strong>Add to conversation</strong><button type="button" id="tools-close" class="tiny" aria-label="Close tools">×</button></div>
+        <div class="tool-menu-list primary-tools">
+          <button type="button" id="attach-image"><span aria-hidden="true">▧</span><strong>Add image</strong><small>Save to Work</small></button>
+          <button type="button" data-tool-target="research"><span aria-hidden="true">⌕</span><strong>Research</strong><small>Find sources</small></button>
+          <button type="button" data-tool-target="build"><span aria-hidden="true">⌘</span><strong>Build project</strong><small>Create files</small></button>
         </div>
-        <div class="voice-menu"><strong>Voice options</strong><div><button id="record" class="record" aria-label="Start voice recording" hidden disabled>Clip</button><button id="voice" class="voice" aria-label="Browser dictation">Dictate</button></div><label><input id="spoken-replies" type="checkbox"> Speak new replies on this device</label></div>
+        <details id="tools-more" class="composer-more"><summary>More tools</summary>
+          <div class="tool-menu-list">
+            <button type="button" data-tool-target="web"><span aria-hidden="true">◎</span><strong>Public page</strong><small>Read a page</small></button>
+            <button type="button" data-tool-target="browser"><span aria-hidden="true">▤</span><strong>Notes</strong><small>Local reading plan</small></button>
+            <button type="button" data-tool-target="services"><span aria-hidden="true">◇</span><strong>Services</strong><small>Open in Senda</small></button>
+            <button type="button" data-tool-target="workspace-home"><span aria-hidden="true">◫</span><strong>Work &amp; files</strong><small>Saved work</small></button>
+          </div>
+        </details>
+        <details id="voice-options" class="composer-more"><summary>Voice options</summary>
+          <div class="voice-menu"><div><button id="record" class="record" aria-label="Start voice recording" hidden disabled>Clip</button><button id="voice" class="voice" aria-label="Browser dictation">Dictate</button></div><label><input id="spoken-replies" type="checkbox"> Speak new replies on this device</label></div>
+        </details>
       </div>
       <input id="local-image-input" type="file" accept="image/png,image/jpeg" hidden><div id="local-image-preview" class="local-image-preview" hidden><img id="local-image-thumb" alt="Selected local image"><div><strong id="local-image-name"></strong><small>Local preview only · text sends without image.</small><small>Save sends the image to this workspace server, not a model.</small></div><button type="button" id="local-image-save" class="tiny">Save to Work</button><button type="button" id="local-image-remove" class="tiny" aria-label="Remove local image">×</button></div><div class="draft-review-actions"><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
       <div id="web-format" class="build-format" hidden><label for="web-source">Public website</label><select id="web-source" aria-label="Exact public source"></select></div><div id="build-format" class="build-format" hidden><label for="site-mode">Project format</label><select id="site-mode"><option value="single">Single page</option><option value="multipage">Full website · 2–5 pages</option></select></div><div id="review" hidden><label><input id="consent" type="checkbox"> <span id="consent-text">Send this fixed public task</span></label><details id="provider-disclosure"><summary>Provider & privacy</summary><p id="scope"></p></details></div><label id="history-option" class="history-option" hidden><input id="include-history" type="checkbox"> Include earlier turns in this session</label>
@@ -110,4 +116,4 @@
   </section>
 </main>
 <nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
-<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge-conversation-voice.js" defer></script><script src="/judge-locales.js" defer></script><script src="/judge-handsfree.js" defer></script><script src="/judge.js" defer></script></body></html>
+<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge-conversation-voice.js" defer></script><script src="/judge-locales.js" defer></script><script src="/judge-handsfree.js" defer></script><script src="/judge-composer-menu.js" defer></script><script src="/judge.js" defer></script></body></html>

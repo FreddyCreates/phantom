@@ -56,6 +56,21 @@ class Demo:
             CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));
             CREATE TABLE IF NOT EXISTS research_requests(session TEXT PRIMARY KEY, topic TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('fixed','described')), FOREIGN KEY(session) REFERENCES sessions(id));
             CREATE TABLE IF NOT EXISTS web_requests(session TEXT PRIMARY KEY, source_id TEXT NOT NULL, FOREIGN KEY(session) REFERENCES sessions(id));""")
+            # Record only transitions observed after installation; old rows are not
+            # backfilled with invented timestamps. Trigger writes share the run's
+            # transaction, so a rolled-back admission cannot leave a receipt.
+            d.executescript("""CREATE TABLE IF NOT EXISTS judge_work_events(
+              seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL,
+              kind TEXT NOT NULL, state TEXT NOT NULL, observed INTEGER NOT NULL,
+              FOREIGN KEY(session,kind) REFERENCES runs(session,kind));
+              CREATE INDEX IF NOT EXISTS judge_work_events_scope ON judge_work_events(session,kind,seq);
+              CREATE TRIGGER IF NOT EXISTS judge_work_events_insert AFTER INSERT ON runs BEGIN
+                INSERT INTO judge_work_events(session,kind,state,observed)
+                VALUES(NEW.session,NEW.kind,NEW.state,CAST(strftime('%s','now') AS INTEGER)); END;
+              CREATE TRIGGER IF NOT EXISTS judge_work_events_transition AFTER UPDATE OF state ON runs
+              WHEN OLD.state<>NEW.state BEGIN
+                INSERT INTO judge_work_events(session,kind,state,observed)
+                VALUES(NEW.session,NEW.kind,NEW.state,CAST(strftime('%s','now') AS INTEGER)); END;""")
             for row in d.execute("SELECT session,result FROM runs WHERE kind='research' AND state='running' AND result IS NOT NULL").fetchall():
                 register=recover_research_register(row["result"])
                 if register:d.execute("UPDATE runs SET state='complete',result=? WHERE session=? AND kind='research' AND state='running'",(canonical(register),row["session"]))
@@ -130,6 +145,11 @@ class Demo:
             d.execute("BEGIN")
             rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? AND kind IN ('research','web','build','browser') ORDER BY rowid",(sid,)).fetchall()
             threads_by_work={r["kind"]:work_thread(d,sid,r["kind"]) for r in rows}
+            work_events={r["kind"]:[] for r in rows}
+            for event in d.execute("SELECT kind,state,observed FROM judge_work_events WHERE session=? AND kind IN ('research','web','build','browser') ORDER BY seq",(sid,)):
+                if event["kind"] in work_events:
+                    work_events[event["kind"]].append({"state":event["state"],"observed":event["observed"]})
+
             chat=self.chat.state(d,sid)
             voice=self.voice.state(d,sid)
             lanes=self.lane_availability(d,sid,chat,voice)
@@ -140,7 +160,7 @@ class Demo:
             build_row=d.execute("SELECT prompt,messages FROM judge_chat_turns WHERE session=? AND request_id=? AND kind='build'",(sid,BUILD_ID)).fetchone()
             threads=list_threads(d,sid,chat["chat_turns"],{k:{"thread_id":v} for k,v in threads_by_work.items()})
             saved_images=images.list_images(d,sid)
-        runs={r["kind"]:{"state":r["state"],"thread_id":threads_by_work[r["kind"]],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
+        runs={r["kind"]:{"state":r["state"],"thread_id":threads_by_work[r["kind"]],"events":work_events[r["kind"]],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
         if runs.get("research",{}).get("state")!="complete" and "research" in runs and isinstance(runs["research"]["result"],dict) and "_checkpoint" in runs["research"]["result"]:runs["research"]["result"]=None
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
         if runs.get("research",{}).get("state")=="complete":
@@ -153,6 +173,10 @@ class Demo:
                 research['synthesis_option']={'available':len(packet['records'])>=2 and bool(chat['chat_available']) and not previous and not synthesis,'state':previous['state'] if previous else 'ready' if len(packet['records'])>=2 else 'unavailable','packet_sha256':packet['sha256'],'source_register_sha256':packet['source_register_sha256'],'excerpt_count':len(packet['records']),'error':previous.get('error') if previous else None}
             except (ValueError,TypeError,KeyError):research['synthesis_option']={'available':False,'state':'unavailable','error':'This saved brief did not retain an exact abstract evidence packet.'}
         if runs.get("web",{}).get("state")=="complete":runs["web"]["result"].pop("jpeg",None)
+        for kind,run in runs.items():
+            result=run["result"] if isinstance(run["result"],dict) else {}
+            run["outcome"]="partial" if kind=="research" and run["state"]=="complete" and (result.get("report_unavailable") or isinstance(result.get("report"),dict) and result["report"].get("pdf_status")!="ready") else run["state"]
+
         return {"images":saved_images,"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"web_request":dict(web_row) if web_row else None,"timeline":timeline,"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"browser_enabled":notes_browser.available(),"query":QUERY,"research_request":(dict(research_row) if research_row else {"topic":QUERY,"mode":"fixed"} if "research" in runs else None),"build_request":({"description":build_row["prompt"],"mode":"multipage" if json.loads(build_row["messages"])[0]["content"]==SITE_DEVELOPER else "described" if described_messages(json.loads(build_row["messages"])) else "fixed"} if build_row else None),"runs":runs,"chat_threads":threads,"history_scope":history_scope(sid),**chat,**voice}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
@@ -337,7 +361,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
             try:
                 self.host()
                 if self.path.startswith("/api/"):self.origin(required=False)
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-mic-worklet.js":("judge-mic-worklet.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge-composer-menu.js":("judge-composer-menu.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-mic-worklet.js":("judge-mic-worklet.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":

@@ -164,15 +164,25 @@ $("saved-image-delete").onclick=async()=>{
 };
 $("local-image-thumb").onerror=()=>{clearLocalImage();statusText("This image could not be opened locally.")};
 
-function setComposerTools(open){$("composer-tools").hidden=!open;$("composer-plus").setAttribute("aria-expanded",String(open));if(open)syncToolMenu()}
+function setComposerTools(open){
+ $("composer-tools").hidden=!open;$("composer-plus").setAttribute("aria-expanded",String(open));
+ if(open){syncToolMenu();if(activeSpeech||recordingState==="requesting"||recordingState==="recording")$("voice-options").open=true}else{$("tools-more").open=false;$("voice-options").open=false}
+}
+function menuAction(key){return window.PhantomComposerMenu.action(key,state?.runs?.[key],laneReason(key))}
 function syncToolMenu(){
  for(const b of $("composer-tools").querySelectorAll("[data-tool-target]")){
-  const key=b.dataset.toolTarget,small=b.querySelector("small");
-  if(["research","web","build","browser"].includes(key)){const reason=laneReason(key);b.title=reason||"";b.setAttribute("aria-description",reason||"");if(reason)small.textContent=reason;else small.textContent=({research:"Public scholarly sources",web:"Supported read-only pages",build:"Create a static site or app",browser:"Local reading plan"})[key]}
+  const key=b.dataset.toolTarget,m=menuAction(key);b.title=m.reason||"";b.setAttribute("aria-description",m.reason||"");b.dataset.action=m.action;
+  b.querySelector("small").textContent=m.label;
  }
 }
 $("composer-plus").onclick=()=>setComposerTools($("composer-tools").hidden);$("tools-close").onclick=()=>{setComposerTools(false);$("composer-plus").focus()};
-for(const button of $("composer-tools").querySelectorAll("[data-tool-target]"))button.onclick=()=>{const target=$(button.dataset.toolTarget);setComposerTools(false);target.click()};
+for(const button of $("composer-tools").querySelectorAll("[data-tool-target]"))button.onclick=()=>{
+ const key=button.dataset.toolTarget,m=menuAction(key);setComposerTools(false);
+ if(m.action==="open"){void openArtifact(key,true);return}
+ if(m.action==="status"){statusText(m.reason);$("voice-draft").focus();return}
+ $(key).click();
+};
+document.addEventListener("pointerdown",e=>{if(!$("composer-tools").hidden&&!$("composer-tools").contains(e.target)&&!$("composer-plus").contains(e.target))setComposerTools(false)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("composer-tools").hidden){setComposerTools(false);$("composer-plus").focus()}});
 function showKind(k,keepDraft=false){
  localIntent=null;$("review-draft").textContent=t("review");
@@ -254,7 +264,7 @@ function taskPlanCard(turn){
 function renderConversation(){const runs=state?.runs||{},chats=activeThreadTurns().filter(x=>!clearedChats.has(x.request_id)),names=Object.keys(runs).filter(k=>threadId(runs[k])===activeThread&&!clearedWork.has(k));
  $("welcome").hidden=names.length+chats.length>0;$("messages").replaceChildren();
  for(const k of ["research","build","web"]){$("live-"+k).disabled=!!runs[k]&&runs[k].state!=="complete";$("live-"+k).title=runs[k]?.state==="complete"?"Open completed work":runs[k]?"Work in progress or unavailable":"Start a new reviewed request"}$("restore-chat-view").hidden=!clearedChats.size&&!clearedWork.size;
- const renderWork=name=>{const r=runs[name];$("messages").append(line("user",name==="build"&&["described","multipage"].includes(state?.build_request?.mode)?state.build_request.description:name==="research"&&state?.research_request?.mode==="described"?"Research "+state.research_request.topic:name==="web"?"Open public source: "+(webSources.find(x=>x.id===state.web_request?.source_id)?.url||"approved source"):task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+(r.result.report?" Your evidence brief and source register are ready.":" Your source register is ready."):name==="browser"?"Your local Notes browser capture is ready.":name==="web"?"Your public page source and restricted capture are ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Work queued…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));if(name!=="browser")$("live-"+name).disabled=r.state!=="complete"}
+ const renderWork=name=>{const r=runs[name];$("messages").append(line("user",name==="build"&&["described","multipage"].includes(state?.build_request?.mode)?state.build_request.description:name==="research"&&state?.research_request?.mode==="described"?"Research "+state.research_request.topic:name==="web"?"Open public source: "+(webSources.find(x=>x.id===state.web_request?.source_id)?.url||"approved source"):task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+(r.result.report?" Your evidence brief and source register are ready.":r.result.report_unavailable?" Your source register is ready; the full report could not be completed.":" Your source register is ready."):name==="browser"?"Your local Notes browser capture is ready.":name==="web"?"Your public page source and restricted capture are ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Work queued…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));if(name!=="browser")$("live-"+name).disabled=r.state!=="complete"}
  const renderChat=t=>{$("messages").append(line("user",t.prompt));const msg=t.state==="complete"?t.answer:t.state==="pending"?"Queued…":t.state==="running"?"Thinking…":t.error||"This turn did not complete.";const answer=line("agent",msg,t.workload==="research-synthesis"&&t.state==="complete"?"research":null,t.receipt);answer.dataset.chatId=t.request_id;if(t.state==="complete"&&t.task_plan){const card=taskPlanCard(t);if(card)answer.append(card)}$("messages").append(answer)}
  const byId=new Map(chats.map(x=>[x.request_id,x])),timeline=Array.isArray(state?.timeline)?state.timeline:[],orderedWork=new Set(),orderedChat=new Set(),ordered=[];
  for(const event of timeline){if(event.kind==="work"&&names.includes(event.item)&&!orderedWork.has(event.item)){orderedWork.add(event.item);ordered.push(event)}else if(event.kind==="chat"&&byId.has(event.item)&&!orderedChat.has(event.item)){orderedChat.add(event.item);ordered.push(event)}}
@@ -299,7 +309,7 @@ async function refresh(){
    if(own.includes("research")&&!serviceOpen)openArtifact("research",false);
    else if(own.length&&!serviceOpen&&(homeOpen||(browserOpen&&own.includes("browser"))))openArtifact(own.at(-1),false)
   }
-  for(const name of newlyComplete)if(selectedKind===name||(selectedKind==="described"&&name==="build")||name==="research")statusText("Work is ready.");
+  for(const name of newlyComplete)if(selectedKind===name||(selectedKind==="described"&&name==="build")||name==="research")statusText(workOutcome(next.runs[name])==="partial"?"Available files saved; some outputs could not be completed.":"Work is ready.");
   if(!firstScope&&selectedArtifact?.kind==="research"&&next.runs?.research?.state==="complete"&&JSON.stringify(previous.research?.result?.synthesis_option)!==JSON.stringify(next.runs.research.result.synthesis_option))openArtifact("research",false);
   poll()
  }catch(e){if(epoch!==refreshEpoch)return;if(e.status!==401){statusText(e.message);return}
@@ -446,20 +456,34 @@ $("live-web").onclick=()=>{if(state?.runs?.web?.state==="complete")openArtifact(
  if(state?.runs?.browser?.state==="complete")openArtifact("browser",true);else showBrowserWorkspace();
 };
 const workNames={web:"Public webpage",research:"Research paper sources",build:"Daily focus dashboard",browser:"Notes browser capture"};
-const phases={pending:"Queued",running:"In progress",complete:"Ready",unavailable:"Unavailable",interrupted:"Interrupted"};
+const phases={pending:"Queued",running:"In progress",complete:"Ready",partial:"Partial",unavailable:"Unavailable",interrupted:"Interrupted"};
+function workOutcome(run){return run?.outcome||run?.state}
+function workEventTime(ts){return Number.isSafeInteger(ts)&&ts>=0?new Date(ts*1000).toLocaleString(locale,{dateStyle:"medium",timeStyle:"short"}):"Time unavailable"}
+function workActivity(run,kind,wasOpen){
+ const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ol");
+ details.className="work-activity";details.dataset.kind=kind;details.open=wasOpen;summary.textContent="Activity & status";details.append(summary);
+ for(const event of run.events||[]){const li=document.createElement("li"),label=document.createElement("span"),time=document.createElement("time");label.textContent=phases[event.state]||event.state;time.textContent=workEventTime(event.observed);if(Number.isSafeInteger(event.observed)&&event.observed>=0)time.dateTime=new Date(event.observed*1000).toISOString();li.append(label,time);list.append(li)}
+ if(!list.children.length){const li=document.createElement("li");li.textContent="This work predates activity history. Current status is saved.";list.append(li)}
+ details.append(list);
+ const outcome=workOutcome(run);
+ if(outcome==="interrupted"||outcome==="unavailable"||outcome==="partial"){const p=document.createElement("p");p.textContent=outcome==="interrupted"?"Interrupted before completion. No automatic retry; existing allowance remains consumed.":outcome==="partial"?(run.result?.report_unavailable||"Source register and available files are preserved; some outputs could not be completed."):(run.result?.message||"This work could not finish. No automatic retry; existing allowance remains consumed.");details.append(p)}
+ return details
+}
 function renderWorkHome(){
  for(const k of ["research","build","web"]){const run=state?.runs?.[k];$("live-"+k).disabled=!!run&&run.state!=="complete";}
  const runs=Object.entries(state?.runs||{}).filter(([k])=>Object.hasOwn(workNames,k));const images=state?.images||[],count=runs.length+images.length;
  $("work-count").textContent=locale===I18N.DEFAULT?count+" "+(count===1?"item":"items"):new Intl.NumberFormat(locale).format(count);
  $("work-empty").hidden=count>0;
+ const openActivity=new Set(Array.from($("work-list").querySelectorAll("details[open][data-kind]"),x=>x.dataset.kind));
  $("work-list").replaceChildren();
  for(const item of images){const card=document.createElement("button"),info=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("small"),badge=document.createElement("span");card.className="work-row";title.textContent=item.name;detail.textContent="Saved image · "+item.width+" × "+item.height+" px";badge.textContent="Ready";badge.className="work-phase complete";info.append(title,detail);card.append(info,badge);card.onclick=()=>openSavedImage(item.id);$("work-list").append(card)}
  for(const [kind,run] of runs){
   const card=document.createElement("button");card.className="work-row";card.disabled=run.state!=="complete";
   const info=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("small"),badge=document.createElement("span");
   title.textContent=kind==="build"&&run.state==="complete"?(run.result.project?.title||run.result.title||"Static project"):kind==="build"&&["described","multipage"].includes(state?.build_request?.mode)?"Your project":kind==="research"&&state?.research_request?.mode==="described"?state.research_request.topic:workNames[kind];detail.textContent=run.state==="complete"?(kind==="research"?(run.result.count+" sources · "+(run.result.report?run.result.report.pdf_status==="ready"?"Report MD/PDF":"Report MD":"Markdown")):kind==="browser"?"Actual Chromium capture · JPEG":kind==="web"?"Public source · Markdown":"Project files · ZIP"):(phases[run.state]||"Unavailable");
-  badge.textContent=phases[run.state]||"Unavailable";badge.className="work-phase "+run.state;
-  info.append(title,detail);card.append(info,badge);card.onclick=()=>openArtifact(kind,true);$("work-list").append(card);
+  badge.textContent=phases[workOutcome(run)]||"Unavailable";badge.className="work-phase "+workOutcome(run);
+  const group=document.createElement("article");group.className="work-item";
+  info.append(title,detail);card.append(info,badge);card.onclick=()=>openArtifact(kind,true);group.append(card,workActivity(run,kind,openActivity.has(kind)));$("work-list").append(group);
  }
 }
 function showWorkHome(){

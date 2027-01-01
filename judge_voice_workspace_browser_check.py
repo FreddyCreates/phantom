@@ -6,6 +6,7 @@ from judge import Demo,server
 from test_phantom import evidence
 def open_voice_options(page):
  if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
+ if page.locator("#voice-options").get_attribute("open") is None:page.locator("#voice-options summary").click()
 with tempfile.TemporaryDirectory() as tmp:
  demo=Demo(Path(tmp)/"judge.sqlite",search=evidence)
  srv=server(demo,0);threading.Thread(target=srv.serve_forever,daemon=True).start()

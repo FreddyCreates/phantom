@@ -10,6 +10,7 @@ from project_artifact import canonical
 from test_phantom import evidence
 def open_voice_options(page):
  if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
+ if page.locator("#voice-options").get_attribute("open") is None:page.locator("#voice-options summary").click()
 BRIEFS={390:"Build a static website for a fictional bicycle repair shop with opening hours.",1280:"Build a static website for a fictional bakery with bread and cake."}
 TITLES={390:"Bicycle repair",1280:"Bakery menu"}
 with tempfile.TemporaryDirectory() as tmp:
@@ -53,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.reload();page.get_by_text(BRIEFS[w],exact=True).wait_for(timeout=15000)
    page.get_by_text("Open project ↗",exact=True).click();expect(page.frame_locator("#frame").locator("h1")).to_have_text(TITLES[w])
    if w==390:page.locator("#mobile-chat").click()
-   page.locator("#composer-plus").click();page.locator('[data-tool-target="build"]').click();page.locator("#voice-draft").fill("Another static project");expect(page.locator("#run")).to_be_disabled()
+   page.locator("#composer-plus").click();page.locator('[data-tool-target="build"]').click();expect(page.locator("#work")).to_be_visible();expect(page.locator("#run")).to_be_disabled()
    assert len([r for r in requests if r[0].endswith("/api/build")])==1
    assert not [r for r in requests if r[0].endswith("/api/run") or r[0].endswith("/api/chat")]
    assert not errors,errors;assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

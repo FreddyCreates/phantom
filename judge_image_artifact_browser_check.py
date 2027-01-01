@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert page.locator(".composer-main > *").count()==4
    expect(page.locator("#composer-tools")).to_be_hidden();expect(page.locator("#voice")).to_be_hidden()
    page.locator("#composer-plus").click();expect(page.locator("#composer-tools")).to_be_visible()
-   assert page.locator("[data-tool-target]").count()==6;expect(page.locator("#voice")).to_be_visible();assert not [x for x in req if x[0]=="POST"]
+   assert page.locator("[data-tool-target]").count()==6;expect(page.locator("#voice")).to_be_hidden();page.locator("#voice-options summary").click();expect(page.locator("#voice")).to_be_visible();assert not [x for x in req if x[0]=="POST"]
    page.locator('[data-tool-target="research"]').click();expect(page.locator("#composer-tools")).to_be_hidden();expect(page.locator("#task-preview")).to_be_visible();page.locator("#clear").click()
    page.locator("#composer-plus").click();page.locator("#local-image-input").set_input_files({"name":"fixture.png","mimeType":"image/png","buffer":pixels})
    expect(page.locator("#local-image-preview")).to_be_visible();assert page.locator("#local-image-thumb").evaluate("(e)=>e.complete&&e.naturalWidth===64")

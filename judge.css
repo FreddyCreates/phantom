@@ -191,3 +191,17 @@ button.new-conversation:not(:disabled):hover,button.new-conversation:not(:disabl
 .task-plan-card{margin:8px 0 4px;padding:12px;border:1px solid #3d4d43;background:#18221c;border-radius:12px;max-width:100%;display:grid;gap:7px}.task-plan-card strong{font-size:12px;color:var(--accent)}.task-plan-card p{font-size:13px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.task-plan-card small{font-size:10px;color:var(--muted)}.task-plan-card button{justify-self:start}.task-plan-card .plan-status:empty{display:none}
 
 .site-page-picker{flex-wrap:wrap}.site-page-picker #node-preview-kit{font-size:11px;color:var(--accent);white-space:nowrap}
+
+/* Work activity is a durable receipt, not a synthetic progress estimate. */
+.work-item{margin-bottom:12px}.work-item .work-row{margin-bottom:0}.work-activity{border:1px solid var(--line);border-top:0;margin:0 7px;border-radius:0 0 10px 10px;padding:7px 10px;color:var(--muted);font-size:11px}.work-activity summary{cursor:pointer;min-height:24px;display:list-item}.work-activity ol{padding:0;margin:6px 0;list-style:none}.work-activity li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.work-activity p{margin:8px 0;line-height:1.5}.work-phase.partial,.work-phase.interrupted,.work-phase.unavailable{color:#e0d6a9;border-color:#756c4b}
+
+/* One composer, small popover. Avoid pushing the conversation above a scrolling dashboard. */
+.composer{position:relative;overflow:visible}
+.composer-tools{position:absolute;inset-inline-start:0;inset-block-end:calc(100% + 8px);inline-size:min(100%,340px);margin:0;padding:8px;max-block-size:min(44dvh,300px);z-index:8;overflow:auto;border-radius:14px;background:#19211c;box-shadow:0 12px 38px #0009;border-color:#455148}
+.tool-menu-heading{padding:2px 5px 5px;margin:0;color:#a5b4a8;font-size:11px}.tool-menu-heading .tiny{min-width:28px;min-height:28px;font-size:17px;padding:1px 5px;color:#c6d3c8;border:0;background:transparent}
+.tool-menu-list{display:grid;grid-template-columns:1fr;gap:2px}
+.tool-menu-list button{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:7px;min-height:38px;padding:6px 8px;border:0;background:transparent}
+.tool-menu-list button span{grid-row:auto;line-height:1;font-size:16px}.tool-menu-list button strong{font-weight:550;font-size:12px}.tool-menu-list button small{font-size:10px;text-align:end;max-inline-size:110px;color:#a7b2a9}.tool-menu-list button[data-action=status] small{color:#b5a68b}
+.tool-menu-list button:not(:disabled):hover,.tool-menu-list button:not(:disabled):focus-visible{background:#26352a}
+.composer-more{border-top:1px solid #38443b;margin-top:4px;padding:4px 5px;color:#b7c4b9;font-size:11px}.composer-more summary{cursor:pointer;min-height:30px;padding:5px 4px}.composer-more .voice-menu{margin:3px 0 0;padding:3px 5px;border:0}
+@media(max-width:850px){.composer-tools{inline-size:min(100%,340px);max-block-size:min(45dvh,290px)}.tool-menu-list button{min-height:42px}.composer-more summary{min-height:32px}}

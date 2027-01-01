@@ -9,6 +9,7 @@ FINAL-PRODUCT-INTEGRATION.md
 HANDSFREE-REVIEW.md
 JUDGE_CONVERSATION_VOICE.md
 JUDGE_OFFLINE_BROWSER.md
+LIVE-RELEASE-20270101.md
 MULTIPAGE-SITES.md
 PHANTOM_LANGUAGES.md
 PHANTOM_PERSONA.md
@@ -21,14 +22,18 @@ RELEASE-EVIDENCE.md
 RESEARCH-DELIVERABLE-REVIEW.md
 RUNTIME_SOURCE_SHA256.json
 SESSION-CONTINUITY-REVIEW.md
+SINGLE-COMPOSER-REVIEW.md
 SOURCE_ALLOWLIST.txt
 VOICE-GESTURE-REVIEW.md
+WORK-ACTIVITY-REVIEW.md
 WORKSPACE_DELIVERABLES_REVIEW.md
 WORKSPACE_LOCALE_ADMISSION_INTEGRATION.md
 WORKSPACE_LOCALE_INTEGRATION.md
 app.js
 browser_check.py
 index.html
+judge-composer-menu.js
+judge-composer-menu.test.cjs
 judge-conversation-voice.js
 judge-conversation-voice.test.cjs
 judge-handsfree.js
@@ -82,6 +87,7 @@ judge_research_report.py
 judge_research_report_browser_check.py
 judge_services_browser_check.py
 judge_session_continuity_browser_check.py
+judge_single_composer_browser_check.py
 judge_site_ast.py
 judge_task_plan_browser_check.py
 judge_thread_sidebar_browser_check.py
@@ -89,6 +95,7 @@ judge_threads.py
 judge_voice_gesture_browser_check.py
 judge_voice_ledger.py
 judge_voice_workspace_browser_check.py
+judge_work_receipts_browser_check.py
 owner_account_scope.py
 paper_pdf.py
 pdf_extract.py
@@ -123,11 +130,13 @@ test_judge_relevance.py
 test_judge_research_checkpoint.py
 test_judge_research_report.py
 test_judge_session_continuity.py
+test_judge_single_composer.py
 test_judge_site_ast.py
 test_judge_task_plan.py
 test_judge_threads.py
 test_judge_voice.py
 test_judge_voice_ledger.py
+test_judge_work_receipts.py
 test_owner_account_scope.py
 test_phantom.py
 test_projects.py

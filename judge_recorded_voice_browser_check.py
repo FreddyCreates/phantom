@@ -7,6 +7,7 @@ from judge_muse_voice import validate_response,clip_frames
 from test_judge_muse_voice import payload
 def open_voice_options(page):
  if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
+ if page.locator("#voice-options").get_attribute("open") is None:page.locator("#voice-options summary").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def voice(audio,*,reserved_micro_usd):

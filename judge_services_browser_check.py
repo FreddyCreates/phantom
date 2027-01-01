@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(base+"/") else route.abort())
    page.goto(base)
    expect(page.locator("#provider-status")).to_have_text("Public research")
-   page.locator("#composer-plus").click();page.locator('[data-tool-target="services"]').click();expect(page.locator("#service-panel")).to_be_visible()
+   page.locator("#composer-plus").click();page.locator("#tools-more summary").click();page.locator('[data-tool-target="services"]').click();expect(page.locator("#service-panel")).to_be_visible()
    assert page.locator("[data-handoff]:visible").count()==0
    for service,urls in EXPECTED.items():
     page.locator('[data-service="'+service+'"]').click()

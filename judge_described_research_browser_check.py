@@ -7,6 +7,7 @@ from phantom import scholarly
 from test_judge_described_research import TOPICS
 def open_voice_options(page):
  if page.locator("#composer-tools").is_hidden():page.locator("#composer-plus").click()
+ if page.locator("#voice-options").get_attribute("open") is None:page.locator("#voice-options summary").click()
 with tempfile.TemporaryDirectory() as tmp:
  calls=[]
  def fetch(url):
