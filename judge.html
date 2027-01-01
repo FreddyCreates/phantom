@@ -2,25 +2,26 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#080a0f"><title>Phantom · Your personal intelligence</title><link rel="stylesheet" href="/judge.css"></head>
 <body>
 <header class="app-header">
-  <div class="brand"><span class="orb" aria-hidden="true"></span><div><strong>phantom</strong><small>Personal intelligence</small></div></div>
+  <div class="brand"><span class="brand-mark" aria-hidden="true">P</span><div><strong>phantom</strong><small>Personal intelligence</small></div></div>
   <span class="session-pill"><i></i> <span id="provider-status">Judge room</span></span>
   <button id="header-workspace" class="icon workspace-toggle" aria-label="Open workspace">▣</button>
 </header>
 <main id="app" data-view="chat">
   <section id="chat-panel" class="chat-pane" aria-label="Conversation">
     <div class="chat-title"><div><span class="eyebrow">YOUR AGENT</span><h2>Today</h2></div><button id="header-details" class="icon" aria-label="About this demo">ⓘ</button></div>
-    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or external actions. Reviewed text conversations go to Meta Muse Spark 1.3 and are saved in this anonymous demo session. Do not enter private information. Browser speech may use its speech provider. Optional Record makes a local audio clip; only explicit transcription consent sends it to Meta. Audio and transcript are not retained by this transcription service. Fixed tasks remain separate.</p></details>
+    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data or account access. Services open reviewed links only; all purchases, transfers and signatures happen independently in Senda. Reviewed text conversations go to Meta Muse Spark 1.3 and are saved in this anonymous demo session. Do not enter private information. Browser speech may use its speech provider. Optional Record makes a local audio clip; only explicit transcription consent sends it to Meta. Audio and transcript are not retained by this transcription service. Fixed tasks remain separate.</p></details>
     <div id="conversation" aria-live="polite">
       <div class="welcome" id="welcome">
-        <div class="avatar"><span></span></div>
-        <h1>What's on<br>your mind?</h1>
-        <p>Talk, research, or build something.</p>
+        <span class="welcome-kicker">PERSONAL WORKSPACE</span>
+        <h1>What are we<br>working on?</h1>
+        <p>Ask, create, or get something done.</p>
       </div>
       <div id="messages"></div>
       <div class="suggestions" id="suggestions">
         <button id="research" class="action"><span class="action-icon">⌕</span><strong>Research a topic</strong><small>Find real sources</small><span class="arr">↗</span></button>
-        <button id="browser" class="action"><span class="action-icon">▣</span><strong>Use the browser</strong><small id="browser-subtitle">Offline Notes</small><span class="arr">↗</span></button>
-        <button id="build" class="action"><span class="action-icon">⌘</span><strong>Build a project</strong><small id="build-subtitle">Explore a prototype</small><span class="arr">↗</span></button>
+        <button id="browser" class="action"><span class="action-icon">▣</span><strong>Use the browser</strong><small id="browser-subtitle">Reading plan · offline</small><span class="arr">↗</span></button>
+        <button id="build" class="action"><span class="action-icon">⌘</span><strong>Build a project</strong><small id="build-subtitle">Describe your project</small><span class="arr">↗</span></button>
+        <button id="services" class="action"><span class="action-icon">◇</span><strong>Services</strong><small>Travel &amp; payments</small><span class="arr">↗</span></button>
       </div>
     </div>
     <div class="composer" id="composer">
@@ -31,22 +32,46 @@
         <span id="voice-status" role="status">Talk or choose a tool</span>
         <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
       </div>
-      <div id="record-review" hidden><span id="record-duration"></span><button id="record-cancel" class="tiny" aria-label="Discard recording">Discard</button><label><input id="record-consent" type="checkbox"> Send clip to Meta for transcription</label><button id="transcribe" class="primary" disabled>Transcribe</button></div><div id="status" role="status"></div>
+      <div class="spoken-preference"><label><input id="spoken-replies" type="checkbox"> Speak new replies on this device</label><button id="stop-spoken-reply" class="tiny" type="button" hidden>Stop playback</button><span id="spoken-status" role="status" aria-live="polite"></span></div><div id="record-review" hidden><span id="record-duration"></span><audio id="clip-preview" controls preload="none" hidden aria-label="Listen to local recording before transcription"></audio><button id="record-cancel" class="tiny" aria-label="Discard recording">Discard</button><label><input id="record-consent" type="checkbox"> Send clip to Meta for transcription</label><button id="transcribe" class="primary" disabled>Transcribe</button></div><div id="status" role="status"></div>
     </div>
     <div class="footnote">Review before sending.</div>
   </section>
   <section class="workspace-pane" id="workspace-panel" aria-label="Workspace">
     <div class="workspace-title"><div><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2></div><div class="workspace-controls"><button id="workspace-voice" class="icon" aria-label="Speak workspace command">◉</button><button id="workspace-close" class="icon workspace-toggle" aria-label="Back to chat">←</button></div></div>
-    <div class="artifact-nav" aria-label="Artifacts"><button id="sample" class="active">▣ <span>Example</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button><button id="live-browser" disabled>▣ <span>Browser</span></button></div>
+    <div class="artifact-nav" aria-label="Artifacts"><button id="workspace-home" class="active">◫ <span>Work</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button><button id="live-browser">▣ <span>Browser</span></button><button id="service-tab">◇ <span>Services</span></button></div>
+    <section id="service-panel" aria-label="Service handoffs" hidden>
+      <div class="service-intro"><span class="eyebrow">SENDA</span><h3>What do you need?</h3><p>Choose a service, review, then continue in Senda.</p></div>
+      <div class="service-grid">
+        <button data-service="esim"><span>◎</span><strong>Travel eSIM</strong><small>Stay connected</small></button>
+        <button data-service="wallet"><span>▣</span><strong>Wallet</strong><small>Manage assets</small></button>
+        <button data-service="swap"><span>⇄</span><strong>Swap</strong><small>Exchange assets</small></button>
+        <button data-service="send"><span>↗</span><strong>Send</strong><small>Transfer funds</small></button>
+      </div>
+      <article class="service-detail" data-handoff="esim" hidden><span class="eyebrow">EXAMPLE PLAN · OBSERVED PRICE</span><h4>Europe eSIM</h4><div class="plan-price">$6.21 <small>USD</small></div><div class="service-facts"><span>4 GB</span><span>30 days</span><span>33 areas</span></div><p>Card or crypto checkout in Senda eSIM. Confirm current price, availability and device support before buying.</p><a class="service-link" href="https://senda.esimlink.io/p/europe-33-areas-4gb-30days-604367" target="_blank" rel="noopener noreferrer">Open plan ↗</a><a class="service-secondary" href="https://senda.esimlink.io/plans" target="_blank" rel="noopener noreferrer">Browse other plans ↗</a></article>
+      <article class="service-detail" data-handoff="wallet" hidden><span class="eyebrow">SENDA V2 · WALLET</span><h4>Your wallet</h4><p>Open your own Senda wallet to review assets and connect if needed. Phantom does not access your wallet.</p><a class="service-link" href="https://senda-main-v2.vercel.app/wallets" target="_blank" rel="noopener noreferrer">Open wallet ↗</a></article>
+      <article class="service-detail" data-handoff="swap" hidden><span class="eyebrow">SENDA V2 · SWAP</span><h4>Exchange assets</h4><p>Choose assets and amount in Senda. Review the quote, fees and wallet confirmation there.</p><a class="service-link" href="https://senda-main-v2.vercel.app/wallet" target="_blank" rel="noopener noreferrer">Open swap in Senda ↗</a></article>
+      <article class="service-detail" data-handoff="send" hidden><span class="eyebrow">SENDA V2 · SEND</span><h4>Send or pay</h4><p>Enter and verify the recipient and amount yourself in Senda.</p><a class="service-link" href="https://senda-main-v2.vercel.app/payments" target="_blank" rel="noopener noreferrer">Open Send ↗</a><a class="service-secondary" href="https://senda-main-v2.vercel.app/pay" target="_blank" rel="noopener noreferrer">Open Pay ↗</a></article>
+      <p class="service-note">Opens a new tab. No account details, amounts, payments or signatures are passed from Phantom.</p>
+    </section>
+    <section id="browser-workspace" class="workspace-home" aria-label="Browser workspace" hidden>
+      <div class="home-heading"><div><span class="eyebrow">BROWSER</span><h3>Notes workspace</h3></div><span id="browser-state">Ready</span></div>
+      <div class="browser-job"><span class="eyebrow">LOCAL CHROMIUM</span><h4>Create a reading plan</h4><p>Prepare a reading plan in an isolated offline Notes browser, then capture its actual screen.</p><button id="browser-prepare" class="service-link">Prepare task</button></div>
+      <p class="service-note">This browser task is offline. External Senda services are separate links you operate yourself.</p>
+    </section>
     <div id="work" hidden>
       <div class="artifact-title"><div><h3 id="title"></h3><p id="label"></p></div><a id="download" class="icon" aria-label="Download artifact" title="Download artifact">↓</a></div>
       <div class="artifact-bar"><div class="segmented" role="group" aria-label="Artifact views"><button id="preview" class="active">Preview</button><button id="source">Source</button><button id="receipts">Receipt</button></div><span class="filetype" id="filetype"></span></div>
-      <div id="preview-shell" class="preview-shell" hidden><div class="window-chrome"><i></i><i></i><i></i><span>Phantom preview</span></div><iframe title="Static project preview" id="frame" sandbox="" hidden></iframe></div>
-      <img id="browser-image" alt="Actual offline Notes browser capture" hidden style="width:100%;height:auto;border-radius:10px"><article id="document" hidden></article><pre id="receipt" hidden></pre>
-      <div class="artifact-footer" id="artifact-footer"></div>
+      <div id="file-workspace" class="file-workspace"><aside id="file-tree" class="file-tree" aria-label="Project files" hidden><span class="eyebrow">FILES</span><div id="file-list"></div></aside><div class="artifact-viewer"><div id="preview-shell" class="preview-shell" hidden><div class="window-chrome"><span id="preview-caption">Static preview · scripts disabled</span></div><iframe title="Static project preview" id="frame" sandbox="" hidden></iframe></div>
+      <img id="browser-image" alt="Actual offline Notes browser capture" hidden style="width:100%;height:auto;border-radius:10px"><article id="document" hidden></article><pre id="receipt" hidden></pre></div></div>
+      <div class="artifact-footer" id="artifact-footer"></div><button id="fixed-example" class="example-link" hidden>Run this fixed example with a model</button>
     </div>
-    <div id="empty" class="loading">Opening workspace…</div>
+    <section id="empty" class="workspace-home" aria-label="Your work">
+      <div class="home-heading"><div><span class="eyebrow">THIS SESSION</span><h3>Your work</h3></div><span id="work-count">0 items</span></div>
+      <div id="work-list" aria-live="polite"></div>
+      <div id="work-empty"><p>Files and completed work will appear here as Phantom works.</p></div>
+      <button id="sample" class="example-link">View prepared example ↗</button>
+    </section>
   </section>
 </main>
 <nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
-<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge.js" defer></script></body></html>
+<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge-conversation-voice.js" defer></script><script src="/judge.js" defer></script></body></html>

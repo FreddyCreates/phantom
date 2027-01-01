@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert page.locator("#run").is_disabled()
    page.wait_for_timeout(300);n=len(requests);page.wait_for_timeout(2200);assert len(requests)==n,"idle no-session polling"
    if w==390:page.locator("#mobile-workspace").click()
+   expect(page.locator("#empty")).to_be_visible();page.locator("#sample").click()
    page.frame_locator("#frame").get_by_text("Focus on what matters.").wait_for()
    assert "Prepared example" in page.locator("#label").inner_text()
    assert page.locator("#frame").get_attribute("sandbox")==""
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator("#voice")).to_have_text("◉ Voice",timeout=5000)
    expect(page.locator("#voice-draft")).to_have_value("Find sources on durable workflow replay and intent logging")
    expect(page.locator("#run")).to_be_disabled();assert admissions==[]
-   page.locator("#voice-draft").fill("research");page.locator("#review-draft").click()
+   page.locator("#voice-draft").fill("find sources on durable workflow replay and intent logging");page.locator("#review-draft").click()
    expect(page.locator("#description")).to_contain_text("Find sources")
    assert admissions==[]
    if w==390:page.screenshot(path="/tmp/phantom-judge-voice-draft-390.png")
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
    with page.expect_download() as dl:page.locator("#download").click()
    assert dl.value.suggested_filename=="phantom-sources.md"
    if w==390:page.locator("#mobile-chat").click()
-   page.locator("#build").click();assert page.locator("#run").is_disabled()
+   page.locator("#header-workspace").click() if w==390 else None;page.locator("#workspace-home").click();page.locator("#sample").click();page.locator("#fixed-example").click();assert page.locator("#run").is_disabled()
    page.locator("#consent").check();page.locator("#run").click()
    page.get_by_text("Open project ↗",exact=True).wait_for(timeout=12000)
    n=len(requests);page.wait_for_timeout(2200);assert len(requests)==n,"terminal polling"

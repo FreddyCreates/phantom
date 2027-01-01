@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert len([u for u in requests if u.endswith("/api/voice")])==1
    page.reload();expect(page.locator("#voice-draft")).to_have_value("");expect(page.locator("#record-review")).to_be_hidden()
    assert not errors,errors;assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-   assert all(u.startswith("http://127.0.0.1:") for u in requests)
+   assert all(u.startswith("http://127.0.0.1:"+str(srv.server_port)+"/") or u.startswith("blob:http://127.0.0.1:"+str(srv.server_port)+"/") for u in requests)
    page.close();print("PASS",w,"local capture/stop/review, explicit consent, synthetic ASR draft, no auto-send/action, local Apply, discard/denial/reload")
   browser.close()
  assert calls==[(1600,2000),(1600,2000)],calls

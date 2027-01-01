@@ -17,6 +17,11 @@
  register("artifact","research","show completed research|open completed research|show research artifact|show research results");
  register("artifact","build","show completed project|open completed project|show project artifact|show project results");
  register("artifact","browser","show completed browser|open completed browser|show browser artifact|show browser capture");
+ register("service","all","open services|show services");
+ register("service","esim","open esim|show esim|show travel esim");
+ register("service","wallet","show wallet|open senda wallet");
+ register("service","swap","show swap|open swap");
+ register("service","send","show send|open senda send|show pay");
  register("read","visible-answer","read the answer aloud|read the visible answer|read the answer|read this answer aloud");
  register("select-task","research","select research task|prepare research task|start research task|research|research a topic|find sources|find sources on durable workflow replay and intent logging");
  register("select-task","build","select build task|prepare build task|start build task|build|build a project|build a daily focus dashboard|create a dashboard");

@@ -5,94 +5,153 @@ const task={
  browser:{prompt:"Create a reading plan in the local Notes browser.",scope:"Open the owned offline fixture, enter the fixed plan, read it back and capture the actual screen. No website or personal data is accessed."},
  build:{prompt:"Build a daily focus dashboard.",scope:"A fixed fictional prototype request goes to the reviewed zero-cost model. The generated code is never executed."}
 };
-let selectedKind=null,session=false,state=null,selectedArtifact=null,interval=null,activeSpeech=null,modelEnabled=false,buildAvailable=false,buildProvider=null,browserEnabled=false,chatEnabled=false,chatAvailable=false,chatRemaining=5,chatRequest=null,historyChoice=false,historyMarker=null,draftFinalized=true,localIntent=null,recordedModule=null,recorder=null,recordedClip=null,recordGeneration=0,recordingState="idle",transcribing=false,voiceEnabled=false,voiceAvailable=false,voiceRemaining=0,sending=false,sample=null;
+let selectedFile=null,browserOpen=false,serviceOpen=false,homeOpen=true,selectedKind=null,session=false,state=null,selectedArtifact=null,interval=null,activeSpeech=null,modelEnabled=false,buildAvailable=false,buildProvider=null,browserEnabled=false,chatEnabled=false,chatAvailable=false,chatRemaining=5,chatRequest=null,historyChoice=false,historyMarker=null,draftFinalized=true,localIntent=null,recordedModule=null,recorder=null,recordedClip=null,clipPreviewUrl=null,recordGeneration=0,recordingState="idle",transcribing=false,voiceEnabled=false,voiceAvailable=false,voiceRemaining=0,sending=false,sample=null;
+const conversationVoice=window.PhantomConversationVoice.createVoiceSession({isBusy:()=>!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing,onStatus:({text,playing})=>{$("spoken-status").textContent=text;$("stop-spoken-reply").hidden=!playing}});
+$("spoken-replies").onchange=()=>{const value=conversationVoice.setSpokenReplies($("spoken-replies").checked);$("spoken-status").textContent=value?"Only new replies you explicitly send. On-device voice.":"Spoken replies off."};
+$("stop-spoken-reply").onclick=()=>conversationVoice.interrupt();
 const call=async(path,body)=>{const r=await fetch(path,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const data=await r.json();if(!r.ok){const e=Error(data.error||"Request unavailable");e.status=r.status;throw e}return data};
 function setView(view){$("app").dataset.view=view;$("mobile-chat").classList.toggle("active",view==="chat");$("mobile-workspace").classList.toggle("active",view==="work");if(view==="work")$("work-dot").hidden=true}
 $("mobile-chat").onclick=$("workspace-close").onclick=()=>setView("chat");$("mobile-workspace").onclick=$("header-workspace").onclick=()=>setView("work");
 $("header-details").onclick=()=>{$("about").hidden=!$("about").hidden;$("about").open=!$("about").hidden};
-function setModel(value,provider,available){modelEnabled=!!value;buildProvider=provider;buildAvailable=available!==false&&modelEnabled;$("build-subtitle").textContent=buildAvailable?"Create a static app":modelEnabled?"Allowance unavailable":"Explore an example";$("provider-status").textContent=modelEnabled?provider==="muse-spark-1.3"?"Muse Spark configured":"Free model configured":"Public research";}
+function setModel(value,provider,available){modelEnabled=!!value;buildProvider=provider;buildAvailable=available!==false&&modelEnabled;$("build-subtitle").textContent=buildAvailable&&provider==="muse-spark-1.3"?"Describe a static app":modelEnabled?"Example available":"Model unavailable";$("provider-status").textContent=modelEnabled?provider==="muse-spark-1.3"?"Muse Spark configured":"Free model configured":"Public research";}
 function setChat(enabled,available,remaining=5){chatEnabled=!!enabled;chatAvailable=!!available;chatRemaining=remaining;if(chatEnabled)$("provider-status").textContent=chatAvailable?"Muse Spark configured":"Conversation unavailable";updateSend()}
 function setRecorded(enabled,available,remaining){voiceEnabled=!!enabled;voiceAvailable=!!available;voiceRemaining=remaining||0;updateRecordingUi()}
-function setBrowser(value){browserEnabled=!!value;$("browser-subtitle").textContent=browserEnabled?"Offline Notes":"Runtime unavailable";updateSend()}
+function setBrowser(value){browserEnabled=!!value;if(browserOpen)renderBrowserWorkspace();$("browser-subtitle").textContent=browserEnabled?"Reading plan · offline":"Runtime unavailable";updateSend()}
 function statusText(t){$("status").textContent=t}
 function showKind(k,keepDraft=false){
  localIntent=null;$("review-draft").textContent="Review";
  if(!keepDraft){$("voice-draft").value="";$("review-draft").hidden=true}
- selectedKind=k;for(const name of ["research","build","browser"])$(name).classList.toggle("selected",name===k);
+ selectedKind=k;for(const name of ["research","build","browser"])$(name).classList.toggle("selected",name===k||(name==="build"&&k==="described")||(name==="research"&&k==="research-topic"));
+ const described=k==="described",topic=k==="research-topic";$("voice-draft").placeholder=topic?"Enter a public scholarly research topic…":described?"Describe the website or app you want…":"Ask Phantom anything…";
  $("clear").hidden=!k&&!$("voice-draft").value;$("task-preview").hidden=!k||k==="chat";$("consent").checked=false;
- const chat=k==="chat",disabled=k==="build"&&(!modelEnabled||!buildAvailable)||k==="browser"&&!browserEnabled||chat&&(!chatEnabled||!chatAvailable||!chatRemaining);
+ const chat=k==="chat",disabled=described&&(!buildAvailable||buildProvider!=="muse-spark-1.3")||k==="build"&&(!modelEnabled||!buildAvailable)||k==="browser"&&!browserEnabled||chat&&(!chatEnabled||!chatAvailable||!chatRemaining);
  $("review").hidden=!k||disabled;$("history-option").hidden=!chat||disabled||!(state?.chat_turns||[]).some(t=>t.state==="complete");$("include-history").checked=!!(historyChoice&&historyMarker&&historyMarker===state?.history_scope);
- $("description").textContent=k&&!chat?disabled?(k==="browser"?"The offline browser runtime is unavailable." :modelEnabled?"Build allowance unavailable.":"Explore the prepared software example."):task[k].prompt:"";
- $("scope").textContent=chat?"Your reviewed text goes to Meta Muse Spark 1.3. No external actions or browsing. Do not send private information. Earlier turns are only included if you choose.":k?task[k].scope:"";
- $("consent-text").textContent=chat?"Send text to Muse":"Send this fixed public task";
+ $("description").textContent=topic?"Public scholarly source discovery":described?disabled?"Custom build unavailable.":"Static website · public brief only":k&&!chat?disabled?(k==="browser"?"The offline browser runtime is unavailable." :modelEnabled?"Build allowance unavailable.":"Explore the prepared software example."):task[k].prompt:"";
+ $("scope").textContent=topic?"Send a public topic up to 400 UTF-8 bytes to Crossref and Europe PMC. Bibliographic references, not a full-text paper. No private details.":described?"Send up to 1,600 UTF-8 bytes to Muse. Static HTML/CSS only; no accounts, external services, private information or deployment.":chat?"Your reviewed text goes to Meta Muse Spark 1.3. No external actions or browsing. Do not send private information. Earlier turns are only included if you choose.":k?task[k].scope:"";
+ $("consent-text").textContent=topic?"Search this public topic":described?"Send project description to Muse":chat?"Send text to Muse":"Send this fixed public task";
  statusText(disabled?(chat?chatEnabled?"Conversation allowance unavailable.":"Conversation model unavailable.":k==="browser"?"Offline browser currently unavailable." :modelEnabled?"Build allowance unavailable.":"Live model currently unavailable."):"");
  updateSend()
 }
 function lengthOk(){return new TextEncoder().encode($("voice-draft").value.trim()).length<=4096}
 function updateSend(){
- const run=state?.runs[selectedKind],chat=selectedKind==="chat",pending=(state?.chat_turns||[]).some(t=>t.state==="pending"||t.state==="running");
- $("run").disabled=!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!$("consent").checked||!!run||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()))
+ const described=selectedKind==="described",topic=selectedKind==="research-topic",run=state?.runs[described?"build":topic?"research":selectedKind],chat=selectedKind==="chat",pending=(state?.chat_turns||[]).some(t=>t.state==="pending"||t.state==="running");
+ $("run").disabled=!!localIntent||!!activeSpeech||recordingState==="requesting"||recordingState==="recording"||!!recordedClip||transcribing||sending||!selectedKind||!$("consent").checked||!!run||((topic||described)&&!draftFinalized)||(topic&&(!researchTopic($("voice-draft").value)||new TextEncoder().encode(researchTopic($("voice-draft").value)).length>400))||(described&&(!buildAvailable||buildProvider!=="muse-spark-1.3"||!$("voice-draft").value.trim()||new TextEncoder().encode($("voice-draft").value.trim()).length>1600))||(selectedKind==="build"&&(!modelEnabled||!buildAvailable))||(selectedKind==="browser"&&!browserEnabled)||(chat&&(!chatEnabled||!chatAvailable||!chatRemaining||pending||!$("voice-draft").value.trim()||!lengthOk()))
 }
-$("research").onclick=()=>showKind("research");$("browser").onclick=()=>showKind("browser");
-$("build").onclick=()=>{showKind("build");if(!modelEnabled)openArtifact("sample",true)};
+$("research").onclick=()=>{if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("research-topic",true);$("voice-draft").focus()};$("browser").onclick=()=>showKind("browser");
+$("build").onclick=()=>{if(activeSpeech||recordingState==="recording"||recordingState==="requesting"||recordedClip||transcribing)return;showKind("described",true);$("voice-draft").focus()};
+$("fixed-example").onclick=()=>{setView("chat");showKind("build")};
 $("clear").onclick=()=>{if(activeSpeech)activeSpeech.abort();discardRecording();showKind(null);$("voice-status").textContent="Talk or choose a tool"};$("consent").onchange=updateSend;
 $("include-history").onchange=()=>{historyChoice=!!$("include-history").checked&&!!state?.history_scope&&session;historyMarker=historyChoice?state.history_scope:null;$("include-history").checked=historyChoice};
 function line(kind,text,action,receipt=null){const el=document.createElement("div");el.className="message "+kind;if(kind==="agent"){const author=document.createElement("strong");author.textContent="Phantom";el.append(author)}const bubble=document.createElement("div");bubble.className="bubble";bubble.textContent=text;if(kind==="agent"&&(action||receipt))bubble.dataset.readable="yes";el.append(bubble);if(action){const b=document.createElement("button");b.className="work-link";b.textContent="Open "+(action==="research"?"research":action==="browser"?"browser":"project")+" ↗";b.onclick=()=>openArtifact(action,true);el.append(b);const listen=document.createElement("button");listen.className="listen";listen.textContent="Listen";listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);el.append(listen)}if(receipt){const mark=document.createElement("small");mark.className="model-receipt";mark.textContent=receipt.model+(receipt.finish_reason==="length"?" · Truncated":"")+" · "+Math.max(0,receipt.total_tokens)+" tokens";el.append(mark);const listen=document.createElement("button");listen.className="listen";listen.textContent="Listen";listen.setAttribute("aria-label","Read this response aloud");listen.onclick=()=>speakLocal(text);if(kind==="agent")el.append(listen)}return el}
 function renderConversation(){const runs=state?.runs||{},chats=state?.chat_turns||[],names=Object.keys(runs);
  $("welcome").hidden=names.length+chats.length>0;$("messages").replaceChildren();
- for(const name of names){const r=runs[name];$("messages").append(line("user",task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+" Your source register is ready.":name==="browser"?"Your local Notes browser capture is ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Queued for the demo worker…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));$("live-"+name).disabled=r.state!=="complete"}
+ for(const name of names){const r=runs[name];$("messages").append(line("user",name==="build"&&state?.build_request?.mode==="described"?state.build_request.description:name==="research"&&state?.research_request?.mode==="described"?"Research "+state.research_request.topic:task[name].prompt));let msg=r.state==="complete"?(name==="research"?r.result.count+(r.result.count===1?" source found.":" sources found.")+" Your source register is ready.":name==="browser"?"Your local Notes browser capture is ready.":"Your static project is ready to inspect."):r.state==="unavailable"?(r.result?.message||"This workload is unavailable."):r.state==="interrupted"?"This workload was interrupted and did not replay.":r.state==="running"?"Working on it…":"Queued for the demo worker…";$("messages").append(line("agent",msg,r.state==="complete"?name:null));if(name!=="browser")$("live-"+name).disabled=r.state!=="complete"}
  for(const t of chats){$("messages").append(line("user",t.prompt));const msg=t.state==="complete"?t.answer:t.state==="pending"?"Queued…":t.state==="running"?"Thinking…":t.error||"This turn did not complete.";const answer=line("agent",msg,null,t.receipt);answer.dataset.chatId=t.request_id;$("messages").append(answer)}
  if(names.length||chats.length)$("conversation").scrollTop=$("conversation").scrollHeight;updateSend()
 }
-async function refresh(){clearTimeout(interval);interval=null;try{const next=await call("/api/state");session=true;setModel(next.model_enabled,next.build_provider,next.build_available);setBrowser(next.browser_enabled);const previous=state?.runs||{},priorChat=state?.chat_turns||[];if(historyMarker&&historyMarker!==next.history_scope){historyChoice=false;historyMarker=null;$("include-history").checked=false}state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);if(JSON.stringify(previous)!==JSON.stringify(next.runs)||JSON.stringify(priorChat)!==JSON.stringify(next.chat_turns)||!Object.keys(next.runs).length)renderConversation();else updateSend();for(const name of Object.keys(next.runs)){if(next.runs[name].state==="complete"&&previous[name]?.state!=="complete"){$("work-dot").hidden=false;openArtifact(name,false);if(selectedKind===name)statusText("Work is ready.")}}poll()}catch(e){if(e.status!==401)statusText(e.message);if(e.status===401){session=false;discardRecording();historyChoice=false;historyMarker=null;$("include-history").checked=false;clearTimeout(interval);interval=null}}}
+async function refresh(){clearTimeout(interval);interval=null;try{const next=await call("/api/state");session=true;setModel(next.model_enabled,next.build_provider,next.build_available);setBrowser(next.browser_enabled);const previous=state?.runs||{},priorChat=state?.chat_turns||[];if(historyMarker&&historyMarker!==next.history_scope){historyChoice=false;historyMarker=null;$("include-history").checked=false}state=next;setChat(next.chat_enabled,next.chat_available,next.chat_remaining);setRecorded(next.recorded_voice_enabled,next.recorded_voice_available,next.recorded_voice_remaining);if(JSON.stringify(previous)!==JSON.stringify(next.runs)||JSON.stringify(priorChat)!==JSON.stringify(next.chat_turns)||!Object.keys(next.runs).length)renderConversation();else updateSend();conversationVoice.acceptTurns(next.chat_turns);renderWorkHome();if(browserOpen)renderBrowserWorkspace();for(const name of Object.keys(next.runs)){if(next.runs[name].state==="complete"&&previous[name]?.state!=="complete"){$("work-dot").hidden=false;if(!serviceOpen&&(homeOpen||(browserOpen&&name==="browser")))openArtifact(name,false);if(selectedKind===name||(selectedKind==="described"&&name==="build"))statusText("Work is ready.")}}poll()}catch(e){if(e.status!==401)statusText(e.message);if(e.status===401){const hadSession=session;session=false;discardRecording();if(hadSession){conversationVoice.reset();$("spoken-replies").checked=false;}historyChoice=false;historyMarker=null;$("include-history").checked=false;clearTimeout(interval);interval=null}}}
 function poll(){if(!interval&&session&&[...Object.values(state?.runs||{}),...(state?.chat_turns||[])].some(r=>r.state==="pending"||r.state==="running"))interval=setTimeout(refresh,1800)}
 $("run").onclick=async()=>{const k=selectedKind;if(activeSpeech||!k||!$("consent").checked||sending||$("run").disabled)return;sending=true;updateSend();try{
  if(!session){await call("/api/session",{});session=true}
  if(k==="chat"){const text=$("voice-draft").value.trim(),history=!!($("include-history").checked&&historyChoice&&historyMarker===state?.history_scope);
    if(!chatRequest||chatRequest.text!==text||chatRequest.history!==history)chatRequest={id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join(""),text,history};
-   await call("/api/chat",{request_id:chatRequest.id,text,include_history:history,consent:true,...(history?{history_scope:historyMarker}:{})});
+   conversationVoice.markSent(chatRequest.id);await call("/api/chat",{request_id:chatRequest.id,text,include_history:history,consent:true,...(history?{history_scope:historyMarker}:{})});
    chatRequest=null;showKind(null);$("voice-status").textContent="Talk or choose a tool";await refresh();
- }else{await call("/api/run",{kind:k,consent:true});await refresh();if(state?.runs[k]?.state!=="complete")statusText("Request received.")}
- }catch(e){statusText(e.message);if(k==="chat"){$("consent").checked=false;if(e.status===403){historyChoice=false;historyMarker=null;$("include-history").checked=false}await refresh()}}finally{sending=false;updateSend()}};
+ }else if(k==="research-topic"){const topic=researchTopic($("voice-draft").value);await call("/api/research",{topic,consent:true});showKind(null);await refresh();statusText("Research requested.");}
+ else if(k==="described"){const description=$("voice-draft").value.trim();await call("/api/build",{description,consent:true});showKind(null);await refresh();statusText("Project requested.");}
+ else{await call("/api/run",{kind:k,consent:true});await refresh();if(state?.runs[k]?.state!=="complete")statusText("Request received.")}
+ }catch(e){statusText(e.message);if(k==="described"||k==="research-topic"){$("consent").checked=false;await refresh()}if(k==="chat"){$("consent").checked=false;if(e.status===403){historyChoice=false;historyMarker=null;$("include-history").checked=false}await refresh()}}finally{sending=false;updateSend()}};
 function tab(view){for(const n of ["preview","source","receipts"])$(n).classList.toggle("active",n===view);const work=selectedArtifact?.work;if(!work)return;const project=!!work.preview,isBrowser=selectedArtifact.kind==="browser";$("browser-image").hidden=view!=="preview"||!isBrowser;$("preview-shell").hidden=view!=="preview"||!project;$("frame").hidden=!project;$("document").hidden=view!=="preview"||project||isBrowser;$("receipt").hidden=view==="preview";
- if(view==="source")$("receipt").textContent=project?Object.entries(work.project.files).map(([name,text])=>name+"\n"+"─".repeat(name.length)+"\n"+text).join("\n\n"):work.content;
+ if(view==="source")$("receipt").textContent=project?(selectedFile&&Object.hasOwn(work.project.files,selectedFile)?selectedFile+"\n"+"─".repeat(selectedFile.length)+"\n"+work.project.files[selectedFile]:Object.entries(work.project.files).map(([name,text])=>name+"\n"+"─".repeat(name.length)+"\n"+text).join("\n\n")):work.content;
+ for(const el of $("file-list").querySelectorAll("button")){const active=view==="source"&&el.dataset.file===selectedFile;el.classList.toggle("active",active);el.setAttribute("aria-pressed",String(active))}
+ 
  if(view==="receipts")$("receipt").textContent=project?JSON.stringify({manifest:work.manifest,...(work.model?{model:work.model,receipt:work.receipt}:{origin:"Prepared example"})},null,2):isBrowser?JSON.stringify({sha256:work.sha256,steps:work.steps,observed:work.observed,width:work.width,height:work.height},null,2):JSON.stringify({sha256:work.sha256,source_count:work.count,observed_at:new Date(work.observed*1000).toISOString(),coverage:work.coverage},null,2);
 }
-function showArtifact(work,kind,label,download){selectedArtifact={work,kind};for(const id of ["sample","live-research","live-build","live-browser"])$(id).classList.toggle("active",id===(kind==="sample"?"sample":"live-"+kind));$("work").hidden=false;$("empty").hidden=true;$("title").textContent=work.title||work.manifest?.title;$("label").textContent=label;$("download").href=download;$("download").setAttribute("download","");$("filetype").textContent=kind==="browser"?"JPEG · actual capture":work.preview?"3 files · ZIP":"Markdown";$("frame").srcdoc=work.preview||"";$("document").textContent=work.content||"";if(kind==="browser")$("browser-image").src="/api/browser.jpg";else $("browser-image").removeAttribute("src");$("artifact-footer").textContent=kind==="browser"?"Owned offline fixture · no external writes":work.preview?"Static preview · Scripts disabled":"Source register · Review primary sources";tab("preview")}
-async function openArtifact(k,showMobile){try{if(k==="sample"){if(!sample){sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining)}showArtifact(sample,k,"Prepared example · Not model-generated","/api/sample.zip")}else{const r=state?.runs[k];if(r?.state!=="complete")return;showArtifact(r.result,k,k==="research"?"Live retrieval · "+r.result.count+" public sources":k==="browser"?"Actual local browser capture · Offline fixture":r.result.receipt?.provider==="Meta Model API"?"Model-built · Muse Spark 1.3":"Model-built · $0 reported cost",k==="research"?"/api/research.md":k==="browser"?"/api/browser.jpg":"/api/build.zip")}if(showMobile)setView("work")}catch(e){statusText(e.message)}}
-$("sample").onclick=()=>openArtifact("sample",true);$("live-research").onclick=()=>openArtifact("research",true);$("live-build").onclick=()=>openArtifact("build",true);$("live-browser").onclick=()=>openArtifact("browser",true);
-$("preview").onclick=()=>tab("preview");$("source").onclick=()=>tab("source");$("receipts").onclick=()=>tab("receipts");
+function renderFiles(work){
+ selectedFile=null;$("file-list").replaceChildren();
+ const files=work.preview&&work.project?.files?Object.keys(work.project.files):[];
+ $("file-tree").hidden=!files.length;
+ $("file-workspace").classList.toggle("with-files",!!files.length);
+ for(const name of files){const b=document.createElement("button");b.dataset.file=name;b.textContent=name;b.setAttribute("aria-pressed","false");b.onclick=()=>{selectedFile=name;tab("source")};$("file-list").append(b)}
+}
+function showArtifact(work,kind,label,download){renderFiles(work);$("fixed-example").hidden=kind!=="sample"||!modelEnabled||!buildAvailable||!!state?.runs?.build;serviceOpen=false;browserOpen=false;homeOpen=false;$("browser-workspace").hidden=true;$("workspace-home").classList.remove("active");$("service-panel").hidden=true;$("service-tab").classList.remove("active");selectedArtifact={work,kind};for(const id of ["sample","live-research","live-build","live-browser"])$(id).classList.toggle("active",id===(kind==="sample"?"sample":"live-"+kind));$("work").hidden=false;$("empty").hidden=true;$("title").textContent=work.title||work.manifest?.title;$("label").textContent=label;$("download").href=download;$("download").setAttribute("download","");$("filetype").textContent=kind==="browser"?"JPEG · actual capture":work.preview?"3 files · ZIP":"Markdown";$("frame").srcdoc=work.preview||"";$("document").textContent=work.content||"";if(kind==="browser")$("browser-image").src="/api/browser.jpg";else $("browser-image").removeAttribute("src");$("artifact-footer").textContent=kind==="browser"?"Owned offline fixture · no external writes":work.preview?"Static preview · Scripts disabled":"Source register · Review primary sources";tab("preview")}
+async function openArtifact(k,showMobile){try{if(k==="sample"){if(!sample){sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining)}showArtifact(sample,k,"Prepared example · Not model-generated","/api/sample.zip")}else{const r=state?.runs[k];if(r?.state!=="complete")return;showArtifact(r.result,k,k==="research"?"Live retrieval · "+r.result.count+" public sources":k==="browser"?"Actual local browser capture · Offline fixture":r.result.manifest?.generation?"Model-designed · Compiled static source":r.result.receipt?.provider==="Meta Model API"?"Model-built · Muse Spark 1.3":"Model-built · $0 reported cost",k==="research"?"/api/research.md":k==="browser"?"/api/browser.jpg":"/api/build.zip")}if(showMobile)setView("work")}catch(e){statusText(e.message)}}
+$("sample").onclick=()=>openArtifact("sample",true);$("live-research").onclick=()=>openArtifact("research",true);$("live-build").onclick=()=>openArtifact("build",true);$("live-browser").onclick=()=>{
+ if(state?.runs?.browser?.state==="complete")openArtifact("browser",true);else showBrowserWorkspace();
+};
+const workNames={research:"Research paper sources",build:"Daily focus dashboard",browser:"Notes browser capture"};
+const phases={pending:"Queued",running:"In progress",complete:"Ready",unavailable:"Unavailable",interrupted:"Interrupted"};
+function renderWorkHome(){
+ const runs=Object.entries(state?.runs||{}).filter(([k])=>Object.hasOwn(workNames,k));
+ $("work-count").textContent=runs.length+" "+(runs.length===1?"item":"items");
+ $("work-empty").hidden=runs.length>0;
+ $("work-list").replaceChildren();
+ for(const [kind,run] of runs){
+  const card=document.createElement("button");card.className="work-row";card.disabled=run.state!=="complete";
+  const info=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("small"),badge=document.createElement("span");
+  title.textContent=kind==="build"&&run.state==="complete"?(run.result.project?.title||run.result.title||"Static project"):kind==="build"&&state?.build_request?.mode==="described"?"Your project":kind==="research"&&state?.research_request?.mode==="described"?state.research_request.topic:workNames[kind];detail.textContent=run.state==="complete"?(kind==="research"?(run.result.count+" sources · Markdown"):kind==="browser"?"Actual Chromium capture · JPEG":"Project files · ZIP"):(phases[run.state]||"Unavailable");
+  badge.textContent=phases[run.state]||"Unavailable";badge.className="work-phase "+run.state;
+  info.append(title,detail);card.append(info,badge);card.onclick=()=>openArtifact(kind,true);$("work-list").append(card);
+ }
+}
+function showWorkHome(){
+ homeOpen=true;serviceOpen=false;browserOpen=false;$("browser-workspace").hidden=true;selectedArtifact=null;$("work").hidden=true;$("service-panel").hidden=true;$("empty").hidden=false;
+ for(const id of ["sample","live-research","live-build","live-browser","service-tab"])$(id).classList.remove("active");
+ $("workspace-home").classList.add("active");renderWorkHome();
+}
+$("workspace-home").onclick=()=>{showWorkHome();setView("work")};
+function renderBrowserWorkspace(){
+ const run=state?.runs?.browser;
+ $("browser-state").textContent=run?phases[run.state]||"Unavailable":browserEnabled?"Ready":"Unavailable";
+ $("browser-prepare").disabled=!!run||!browserEnabled;
+}
+function showBrowserWorkspace(){
+ if(state?.runs?.browser?.state==="complete"){openArtifact("browser",true);return}
+ browserOpen=true;homeOpen=false;serviceOpen=false;selectedArtifact=null;
+ $("work").hidden=true;$("service-panel").hidden=true;$("empty").hidden=true;$("browser-workspace").hidden=false;
+ for(const id of ["sample","live-research","live-build","live-browser","service-tab","workspace-home"])$(id).classList.toggle("active",id==="live-browser");
+ renderBrowserWorkspace();setView("work");
+}
+$("browser-prepare").onclick=()=>{setView("chat");showKind("browser")};
+function openServices(kind="all"){
+ if(!["all","esim","wallet","swap","send"].includes(kind))return;
+ serviceOpen=true;browserOpen=false;$("browser-workspace").hidden=true;homeOpen=false;$("workspace-home").classList.remove("active");$("work").hidden=true;$("empty").hidden=true;$("service-panel").hidden=false;
+ for(const id of ["sample","live-research","live-build","live-browser"])$(id).classList.remove("active");
+ $("service-tab").classList.add("active");
+ for(const el of document.querySelectorAll("[data-service]")){el.classList.toggle("active",el.dataset.service===kind);el.setAttribute("aria-pressed",String(el.dataset.service===kind))}
+ for(const el of document.querySelectorAll("[data-handoff]"))el.hidden=el.dataset.handoff!==kind;
+ setView("work");
+}
+$("services").onclick=$("service-tab").onclick=()=>openServices();
+for(const el of document.querySelectorAll("[data-service]"))el.onclick=()=>openServices(el.dataset.service);
+$("preview").onclick=()=>tab("preview");$("source").onclick=()=>{selectedFile=null;tab("source")};$("receipts").onclick=()=>tab("receipts");
 // Editable voice draft; only explicit reviewed send can submit text or fixed tasks.
 const TASK_WORDS=new Map([
  ["research","research"],["research a topic","research"],["find sources","research"],["find sources on durable workflow replay and intent logging","research"],
  ["browser","browser"],["use the browser","browser"],["open the browser","browser"],["create a reading plan","browser"],["create a reading plan in the local notes browser","browser"],
  ["build","build"],["build a project","build"],["build a daily focus dashboard","build"],["create a dashboard","build"]]);
-const stopAudio=()=>{if("speechSynthesis" in window)window.speechSynthesis.cancel()};
-function speakLocal(text){
- if(activeSpeech)return;stopAudio();
- const synth=window.speechSynthesis;
- if(!synth||!window.SpeechSynthesisUtterance){$("voice-status").textContent="Playback unavailable.";return}
- const voices=synth.getVoices().filter(v=>v.localService===true);
- if(!voices.length){$("voice-status").textContent="No local playback voice available.";return}
- const voice=voices.find(v=>v.lang.startsWith("en"))||voices[0];const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;u.rate=.96;
- try{synth.speak(u)}catch(_){$("voice-status").textContent="Playback unavailable."}
-}
+const stopAudio=()=>conversationVoice.interrupt();
+function speakLocal(text){conversationVoice.interrupt();conversationVoice.speakLocal(text)}
 function visibleAnswer(){
  const pane=$("chat-panel").getBoundingClientRect(),items=[...$("messages").querySelectorAll("[data-readable='yes']")].reverse();
  for(const item of items){const r=item.getBoundingClientRect();if(r.width&&r.height&&r.bottom>Math.max(0,pane.top)&&r.top<Math.min(innerHeight,pane.bottom)&&r.right>0&&r.left<innerWidth)return item.textContent}return null
 }
-function voiceContext(){return {finalized:draftFinalized,reviewed:true,selectedArtifact:selectedArtifact?.kind||null,completedArtifacts:Object.keys(state?.runs||{}).filter(k=>state.runs[k].state==="complete"),visibleAnswerAvailable:!!visibleAnswer()}}
-function localLabel(intent){return intent.type==="view"?(intent.value==="work"?"Open workspace":"Open chat"):intent.type==="tab"?"Show "+intent.value:intent.type==="artifact"?"Open completed "+intent.value:"Read visible answer"}
+function voiceContext(){return {finalized:draftFinalized,reviewed:true,selectedArtifact:serviceOpen||homeOpen||browserOpen?null:selectedArtifact?.kind||null,completedArtifacts:Object.keys(state?.runs||{}).filter(k=>state.runs[k].state==="complete"),visibleAnswerAvailable:!!visibleAnswer()}}
+function localLabel(intent){return intent.type==="service"?"Review "+({all:"services",esim:"travel eSIM",wallet:"wallet",swap:"swap",send:"send"}[intent.value]):intent.type==="view"?(intent.value==="work"?"Open workspace":"Open chat"):intent.type==="tab"?"Show "+intent.value:intent.type==="artifact"?"Open completed "+intent.value:"Read visible answer"}
 async function applyLocal(intent){
  const fresh=window.PhantomVoiceWorkspace?.interpret($("voice-draft").value,voiceContext());
  if(!fresh||fresh.type!==intent.type||fresh.value!==intent.value){showKind(null,true);$("voice-status").textContent="Workspace changed. Review again.";return}
  const answer=visibleAnswer();showKind(null);
  if(fresh.type==="view")setView(fresh.value);
  else if(fresh.type==="tab"){setView("work");tab(fresh.value)}
+ else if(fresh.type==="service")openServices(fresh.value);
  else if(fresh.type==="artifact")await openArtifact(fresh.value,true);
  else if(fresh.type==="read"&&answer)speakLocal(answer);
  $("voice-status").textContent="Workspace command applied.";
 }
+function researchTopic(raw){return raw.trim().replace(/^research(?: topic)?[ :]+/i,"").trim()}
+function describedResearchIntent(raw){return /^research(?: topic)?[ :]+[\p{L}\p{N}]/iu.test(raw.trim())&& !/\?$/.test(raw.trim())&& !/^research a topic[.!]?$/i.test(raw.trim())}
+function describedBuildIntent(raw){return /^build (?:a |an )?static (?:website|app|page)\b[ \t]+\S/i.test(raw.trim())}
 function reviewDraft(explicit=false){
  if(activeSpeech)return;
  const raw=$("voice-draft").value,v=raw.trim().toLowerCase().replace(/[.!?]+$/,"").replace(/\s+/g," ");
@@ -103,11 +162,16 @@ function reviewDraft(explicit=false){
  if(parsed&&parsed.type!=="select-task"){
   showKind(null,true);localIntent=parsed;$("review-draft").hidden=false;$("review-draft").textContent="Apply";$("voice-status").textContent=localLabel(parsed)+" · tap Apply";updateSend();return
  }
- const k=parsed?.type==="select-task"?parsed.value:TASK_WORDS.get(v);showKind(k||(v?"chat":null),true);$("review-draft").hidden=!$("voice-draft").value;
+ if((selectedKind==="research-topic"||describedResearchIntent(raw))&&v){showKind("research-topic",true);$("voice-status").textContent="Review the research topic and send.";return}
+ if((selectedKind==="described"||describedBuildIntent(raw))&&v){showKind("described",true);$("voice-status").textContent="Review the project description and send.";return}
+ const k=parsed?.type==="select-task"?parsed.value:TASK_WORDS.get(v);
+ if(k==="research"&&v!=="find sources on durable workflow replay and intent logging"){showKind("research-topic");$("voice-status").textContent="Enter your public research topic.";return}
+ if(k==="build"){showKind("described");$("voice-status").textContent="Describe the project you want.";return}
+ showKind(k||(v?"chat":null),true);$("review-draft").hidden=!$("voice-draft").value;
  $("clear").hidden=!$("voice-draft").value&&!k;
  $("voice-status").textContent=k?"Task selected. Review and send.":v?"Review draft or send as chat.":"Talk or choose a tool";
 }
-$("voice-draft").oninput=()=>{draftFinalized=true;showKind($("voice-draft").value.trim()?"chat":null,true);$("review-draft").hidden=!$("voice-draft").value;$("voice-status").textContent="Review your draft."};
+$("voice-draft").oninput=()=>{draftFinalized=true;showKind(selectedKind==="research-topic"||describedResearchIntent($("voice-draft").value)?"research-topic":selectedKind==="described"||describedBuildIntent($("voice-draft").value)?"described":$("voice-draft").value.trim()?"chat":null,true);$("review-draft").hidden=!$("voice-draft").value;$("voice-status").textContent="Review your draft."};
 $("voice-draft").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();reviewDraft(true)}};
 $("review-draft").onclick=()=>reviewDraft(true);
 $("workspace-voice").onclick=()=>{setView("chat");if(voiceEnabled&&voiceAvailable&&recordedModule&&!$("record").disabled)$("record").click();else $("voice").click()};
@@ -150,21 +214,22 @@ function updateRecordingUi(){
  $("record").disabled=transcribing||!recordedModule||(!active&&(!voiceAvailable||!voiceRemaining||!!recordedClip||recordingState==="ready"));$("record").title=active?"Stop recording":voiceRemaining+" recordings left";$("voice-draft").readOnly=active||!!recordedClip||transcribing||!!activeSpeech;
  $("record-review").hidden=!recordedClip&&!transcribing;
  $("record-consent").disabled=transcribing;
- $("record-cancel").disabled=transcribing;
+ $("record-cancel").disabled=false;$("record-cancel").textContent=transcribing?"Cancel waiting":"Discard";$("record-cancel").setAttribute("aria-label",transcribing?"Cancel local transcription wait":"Discard recording");
  $("transcribe").disabled=transcribing||!recordedClip||!$("record-consent").checked;
  $("record-duration").textContent=transcribing?"Transcribing reviewed clip…":recordedClip?Math.max(.1,recordedClip.durationSeconds).toFixed(1)+"s recorded locally · "+voiceRemaining+" left":"";
  updateSend();
 }
-function discardRecording(){recordGeneration++;recordedClip=null;$("record-consent").checked=false;recordingState="idle";if(recorder)void recorder.cancel();updateRecordingUi()}
+function clearClipPreview(){const a=$("clip-preview");a.pause();a.removeAttribute("src");a.load();a.hidden=true;if(clipPreviewUrl){URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl=null}}
+function discardRecording(){clearClipPreview();conversationVoice.cancelClip();transcribing=false;recordGeneration++;recordedClip=null;$("record-consent").checked=false;recordingState="idle";if(recorder)void recorder.cancel();updateRecordingUi()}
 async function captureReady(){
  const generation=recordGeneration;const result=await recorder?.stop();if(!result||transcribing||generation!==recordGeneration)return;
  const v=await recordedModule.validateRecordedWav(result.blob);
  if(generation!==recordGeneration)return;
  if(!v.ok){discardRecording();$("voice-status").textContent="Invalid local recording. Try again.";return}
- recordedClip={blob:result.blob,durationSeconds:v.durationSeconds};recordingState="ready";$("record-consent").checked=false;$("voice-status").textContent="Review the clip before transcription.";updateRecordingUi();
+ recordedClip={blob:result.blob,durationSeconds:v.durationSeconds};clearClipPreview();clipPreviewUrl=URL.createObjectURL(result.blob);$("clip-preview").src=clipPreviewUrl;$("clip-preview").hidden=false;recordingState="ready";$("record-consent").checked=false;$("voice-status").textContent="Review the clip before transcription.";updateRecordingUi();
 }
 $("record-consent").onchange=updateRecordingUi;
-$("record-cancel").onclick=()=>{discardRecording();$("voice-status").textContent="Recording discarded."};
+$("record-cancel").onclick=()=>{const waiting=transcribing;discardRecording();$("voice-status").textContent=waiting?"Stopped waiting. Meta may have received the clip; no automatic retry.":"Recording discarded."};
 $("record").onclick=()=>{
  if(!recorder||transcribing)return;
  if(recordingState==="requesting"||recordingState==="recording"){void captureReady();return}
@@ -175,18 +240,18 @@ $("record").onclick=()=>{
 };
 $("transcribe").onclick=async()=>{
  if(!recordedClip||!$("record-consent").checked||transcribing||!voiceAvailable)return;
- const clip=recordedClip;transcribing=true;updateRecordingUi();
+ const op=conversationVoice.beginClip(true);if(!op)return;$("clip-preview").pause();const clip=recordedClip;transcribing=true;updateRecordingUi();
  try{
-  if(!session){await call("/api/session",{});session=true}
+  if(!session){await call("/api/session",{});if(!conversationVoice.currentClip(op))return;session=true}
   const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
-  const r=await fetch("/api/voice",{method:"POST",headers:{"Content-Type":"audio/wav","X-Phantom-Voice-Consent":"yes","X-Phantom-Voice-Request":id},body:clip.blob});
-  const result=await r.json();if(!r.ok)throw Error(result.error||"Transcription unavailable.");
+  const r=await fetch("/api/voice",{method:"POST",headers:{"Content-Type":"audio/wav","X-Phantom-Voice-Consent":"yes","X-Phantom-Voice-Request":id},body:clip.blob,signal:op.signal});
+  const result=await r.json();if(!conversationVoice.currentClip(op))return;if(!r.ok)throw Error(result.error||"Transcription unavailable.");
   if(result.state==="complete"&&typeof result.transcript==="string"){
-   showKind(null);$("voice-draft").value=result.transcript;$("review-draft").hidden=false;$("clear").hidden=false;draftFinalized=true;
-   $("voice-status").textContent="Transcript ready. Edit or review.";
+   $("voice-draft").value=result.transcript;draftFinalized=true;showKind(describedResearchIntent(result.transcript)?"research-topic":describedBuildIntent(result.transcript)?"described":"chat",true);$("review-draft").hidden=false;$("clear").hidden=false;draftFinalized=true;
+   $("voice-status").textContent="Transcript ready. Edit, review, then explicitly send.";
   }else $("voice-status").textContent=result.error||"No speech transcribed.";
- }catch(e){$("voice-status").textContent=e.message||"Transcription unavailable. Not replayed."}
- finally{transcribing=false;discardRecording();await refresh()}
+ }catch(e){if(conversationVoice.currentClip(op))$("voice-status").textContent=e.message||"Transcription unavailable. Not replayed."}
+ finally{if(conversationVoice.endClip(op)){transcribing=false;discardRecording();await refresh()}}
 };
 import("/judge-recorded-voice.js").then(module=>{
  recordedModule=module;recorder=module.createRecordedVoice({onStatus:s=>{
@@ -198,5 +263,5 @@ import("/judge-recorded-voice.js").then(module=>{
   updateRecordingUi();
  }});updateRecordingUi();
 }).catch(()=>{$("record").disabled=true});
-window.addEventListener("pagehide",()=>{historyChoice=false;historyMarker=null;if(activeSpeech)activeSpeech.abort();discardRecording();stopAudio()});
-(async()=>{showKind(null);await openArtifact("sample",false);await refresh()})();
+window.addEventListener("pagehide",()=>{historyChoice=false;historyMarker=null;if(activeSpeech)activeSpeech.abort();discardRecording();conversationVoice.reset();$("spoken-replies").checked=false});
+(async()=>{showKind(null);showWorkHome();try{sample=await call("/api/sample");setModel(sample.model_enabled,sample.build_provider,sample.build_available);setBrowser(sample.browser_enabled);setChat(sample.chat_enabled,sample.chat_available);setRecorded(sample.recorded_voice_enabled,sample.recorded_voice_available,sample.recorded_voice_remaining)}catch(e){statusText(e.message)}await refresh()})();

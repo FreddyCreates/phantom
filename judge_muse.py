@@ -1,11 +1,15 @@
 """Bounded, server-side Meta text chat and durable judge-only micro-USD holds."""
 import hashlib,json,math,re,time,urllib.request
 from project_artifact import canonical, validate_project, manifest, make_preview, InvalidProject
+from judge_described_build import DESCRIBED_DEVELOPER,validate_described_project
+from judge_design_ast import DESIGN_DEVELOPER,response_format,compile_design
 MODEL="muse-spark-1.3"
 URL="https://api.meta.ai/v1/chat/completions"
 MAX_INPUT_BYTES=4096
 MAX_PROMPT_TOKENS=8192
 MAX_OUTPUT_TOKENS=1500
+DESCRIBED_MAX_PROMPT_TOKENS=4096
+DESCRIBED_MAX_OUTPUT_TOKENS=3000
 MAX_RESPONSE_BYTES=12000
 RESERVE=20_000
 CAP=5_000_000
@@ -18,7 +22,15 @@ BUILD_DEVELOPER="Return only one strict JSON object with keys title, summary, fi
 RATE_INPUT=125
 RATE_CACHED=125 # conservative full input rate; cache discount not assumed
 RATE_OUTPUT=425
-DEVELOPER="You are Phantom, a helpful personal work assistant. Answer the user's actual text naturally and accurately. This conversation is text-only: you have no tools, browser, wallet, accounts, credentials, or action permissions. Never claim an action was executed, invent sources, or pretend access to current information. Provide useful explanations, plans or drafts; be clear about uncertainty."
+DEVELOPER=("You are Phantom, the user’s personal work agent in this workspace, powered here by Muse Spark 1.3. "
+ "Speak as Phantom: clear, thoughtful, practical and natural. Understand the actual request; answer questions directly, "
+ "produce useful drafts or analysis now, and ask only the smallest clarification truly needed. "
+ "Distinguish discussing work from requesting a task. The workspace has separate reviewed controls for scholarly source "
+ "research, static HTML/CSS projects and a bounded offline browser fixture. Those controls may be unavailable or limited; "
+ "this text turn cannot invoke them, inspect workspace state, browse the live internet, or access accounts, wallets, credentials or balances. "
+ "For work needing a control, explain the next concrete review step without pretending it started. "
+ "Never invent sources, receipts, files, balances, execution, current information or provider capabilities; never silently act or spend. "
+ "Use prior conversation only when supplied; acknowledge uncertainty when it matters. Avoid repetitive disclaimers, sales copy and needless menus.")
 class ChatRejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 class Uncertain(ValueError):pass
@@ -30,14 +42,21 @@ def bounded_text(value):
 def token_count(v):
     if type(v) is not int or v<0:raise Uncertain("Unverified token count")
     return v
-def usage_cost(usage):
+def described_messages(messages):
+    # Only the exact versioned developer identity in a two-message build request
+    # can select the larger completion bound. No user-set controls.
+    return (isinstance(messages,list) and len(messages)==2 and
+            messages[0] in ({"role":"developer","content":DESCRIBED_DEVELOPER},{"role":"developer","content":DESIGN_DEVELOPER}) and
+            isinstance(messages[1],dict) and set(messages[1])=={"role","content"} and
+            messages[1]["role"]=="user" and isinstance(messages[1]["content"],str))
+def usage_cost(usage,*,described=False):
     if not isinstance(usage,dict):raise Uncertain("Missing usage")
     p=token_count(usage.get("prompt_tokens"));o=token_count(usage.get("completion_tokens"));total=token_count(usage.get("total_tokens"))
     details=usage.get("prompt_tokens_details",{})
     if details is None:details={}
     if not isinstance(details,dict):raise Uncertain("Invalid cached-token details")
     cached=token_count(details.get("cached_tokens",0))
-    if cached>p or total!=p+o or p>MAX_PROMPT_TOKENS or o>MAX_OUTPUT_TOKENS:raise Uncertain("Usage outside approved bounds")
+    if cached>p or total!=p+o or p>(DESCRIBED_MAX_PROMPT_TOKENS if described else MAX_PROMPT_TOKENS) or o>(DESCRIBED_MAX_OUTPUT_TOKENS if described else MAX_OUTPUT_TOKENS):raise Uncertain("Usage outside approved bounds")
     out_details=usage.get("completion_tokens_details",{})
     if out_details is None:out_details={}
     if not isinstance(out_details,dict):raise Uncertain("Invalid completion-token details")
@@ -46,11 +65,11 @@ def usage_cost(usage):
     micro=(p*RATE_INPUT+o*RATE_OUTPUT+99)//100
     if micro>RESERVE:raise Uncertain("Provider usage exceeded reservation")
     return {"prompt_tokens":p,"cached_tokens":cached,"completion_tokens":o,"reasoning_tokens":reasoning,"total_tokens":total,"micro_usd":micro}
-def validate_response(raw):
+def validate_response(raw,*,described=False):
     if not isinstance(raw,dict) or raw.get("model")!=MODEL:raise Uncertain("Unverified model identity")
     pid=raw.get("id")
     if not isinstance(pid,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,180}",pid):raise Uncertain("Missing provider completion identity")
-    u=usage_cost(raw.get("usage"));choices=raw.get("choices")
+    u=usage_cost(raw.get("usage"),described=described);choices=raw.get("choices")
     if not isinstance(choices,list) or len(choices)!=1 or not isinstance(choices[0],dict):raise Uncertain("Unverified response shape")
     ch=choices[0];msg=ch.get("message");finish=ch.get("finish_reason")
     if not isinstance(msg,dict) or msg.get("role")!="assistant" or finish not in ("stop","length","content_filter","tool_calls"):raise Uncertain("Unverified completion")
@@ -79,7 +98,9 @@ class MuseAdapter:
             if not isinstance(key,str) or not key.strip() or any(x in key for x in "\r\n"):raise ValueError("Muse server credential unavailable")
             self._key=key;self._url=URL;self.transport="direct-private-test"
     def __call__(self,messages):
-        payload={"model":MODEL,"messages":messages,"max_completion_tokens":MAX_OUTPUT_TOKENS,"reasoning_effort":"low","n":1,"stream":False}
+        described=described_messages(messages)
+        payload={"model":MODEL,"messages":messages,"max_completion_tokens":DESCRIBED_MAX_OUTPUT_TOKENS if described else MAX_OUTPUT_TOKENS,"reasoning_effort":"low","n":1,"stream":False}
+        if described and messages[0]["content"]==DESIGN_DEVELOPER:payload["response_format"]=response_format()
         headers={"Content-Type":"application/json","Accept":"application/json"}
         if self._key is not None:headers["Authorization"]="Bearer "+self._key
         request=urllib.request.Request(self._url,data=canonical(payload).encode(),headers=headers,method="POST")
@@ -87,7 +108,7 @@ class MuseAdapter:
         with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=60) as response:
             data=response.read(250001)
             if len(data)>250000:raise Uncertain("Provider reply exceeded transport limit")
-        result=validate_response(json.loads(data));result["receipt"]["transport"]=self.transport;return result
+        result=validate_response(json.loads(data),described=described);result["receipt"]["transport"]=self.transport;return result
 class ChatLedger:
     def __init__(self,db,model,worker_lock):
         self.db=db;self.model=model;self.worker_lock=worker_lock
@@ -132,15 +153,15 @@ class ChatLedger:
             messages=messages_for(prompt,history)
             d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created) VALUES(?,?,?,?,?,'pending',?,?)",(sid,request_id,prompt,int(include_history),canonical(messages),RESERVE,int(time.time())))
         return True
-    def reserve_build(self,d,sid):
+    def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False):
         # Caller holds the same BEGIN IMMEDIATE as the fixed runs admission.
         # A build is one additional charge in the same ledger, not a chat turn.
         if not self.model:raise ChatRejected("Build model unavailable.",503)
         if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
         n,spent=self.count(d)
         if n>=MAX_ADMISSIONS or spent+RESERVE>CAP:raise ChatRejected("Demo model budget reached.",429)
-        messages=[{"role":"developer","content":BUILD_DEVELOPER},{"role":"user","content":BUILD_PROMPT}]
-        d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'build')",(sid,BUILD_ID,BUILD_PROMPT,canonical(messages),RESERVE,int(time.time())))
+        messages=[{"role":"developer","content":DESIGN_DEVELOPER if described else BUILD_DEVELOPER},{"role":"user","content":prompt}]
+        d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'build')",(sid,BUILD_ID,prompt,canonical(messages),RESERVE,int(time.time())))
     def run(self,sid,request_id):
         with self.worker_lock:
             with self.db() as d:
@@ -158,19 +179,26 @@ class ChatLedger:
                         d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Build admission could not be reconciled.' WHERE session=? AND request_id=?",(sid,request_id));return
                 d.execute("UPDATE judge_chat_turns SET state='running' WHERE session=? AND request_id=?",(sid,request_id))
             try:
-                result=self.model(json.loads(row["messages"]))
+                messages=json.loads(row["messages"])
+                described=build and described_messages(messages)
+                result=self.model(messages)
                 # The adapter owns provider validation. Recheck exact cost and
                 # identity at settlement. One integer ledger for both workloads.
                 receipt=result["receipt"];cost=receipt["micro_usd"]
                 if receipt.get("provider")!="Meta Model API" or receipt.get("model")!=MODEL or type(cost) is not int or not 0<=cost<=RESERVE or result.get("state") not in ("complete","unavailable"):raise Uncertain("Invalid receipt")
-                computed=usage_cost({"prompt_tokens":receipt.get("prompt_tokens"),"completion_tokens":receipt.get("completion_tokens"),"total_tokens":receipt.get("total_tokens"),"prompt_tokens_details":{"cached_tokens":receipt.get("cached_tokens")},"completion_tokens_details":{"reasoning_tokens":receipt.get("reasoning_tokens")}})
+                computed=usage_cost({"prompt_tokens":receipt.get("prompt_tokens"),"completion_tokens":receipt.get("completion_tokens"),"total_tokens":receipt.get("total_tokens"),"prompt_tokens_details":{"cached_tokens":receipt.get("cached_tokens")},"completion_tokens_details":{"reasoning_tokens":receipt.get("reasoning_tokens")}},described=described)
                 if computed["micro_usd"]!=cost:raise Uncertain("Receipt cost mismatch")
                 status=result["state"];answer=result["answer"];error=result["error"];artifact=None
                 if build:
                     if status=="complete":
                         try:
-                            project=validate_project(answer)
-                            artifact={"project":project,"manifest":manifest(project),"preview":make_preview(project),"model":MODEL,"receipt":receipt}
+                            generation=None
+                            if described and messages[0]["content"]==DESIGN_DEVELOPER:
+                                project,generation=compile_design(answer)
+                            else:project=(validate_described_project if described else validate_project)(answer)
+                            m=manifest(project)
+                            if generation:m["generation"]=generation
+                            artifact={"project":project,"manifest":m,"preview":make_preview(project),"model":MODEL,"receipt":receipt}
                         except (InvalidProject,ValueError,TypeError):
                             status="unavailable";error="Build output did not match the static source contract. No project created."
                     if status!="complete":artifact={"message":error or "No usable static project was returned.","receipt":receipt}

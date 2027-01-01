@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory() as tmp:
    page=browser.new_page(viewport={"width":w,"height":h})
    errors=[];requests=[];page.on("pageerror",lambda e:errors.append(str(e)));page.on("request",lambda r:requests.append((r.url,r.post_data)))
    page.goto("http://127.0.0.1:"+str(srv.server_port))
-   expect(page.locator("#provider-status")).to_have_text("Muse Spark configured");expect(page.locator("#build-subtitle")).to_have_text("Create a static app")
-   page.locator("#build").click();expect(page.locator("#run")).to_be_disabled()
+   expect(page.locator("#provider-status")).to_have_text("Muse Spark configured");expect(page.locator("#build-subtitle")).to_have_text("Describe a static app")
+   page.locator("#header-workspace").click() if w==390 else None;page.locator("#workspace-home").click();page.locator("#sample").click();page.locator("#fixed-example").click();expect(page.locator("#run")).to_be_disabled()
    assert not [u for u,b in requests if u.endswith("/api/run")]
    page.locator("#consent").check();page.locator("#run").click()
    page.get_by_text("Open project ↗",exact=True).wait_for(timeout=12000);page.get_by_text("Open project ↗",exact=True).click()

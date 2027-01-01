@@ -27,11 +27,12 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator("#app")).to_have_attribute("data-view","chat")
    assert not [u for u in requests if u.endswith("/api/run") or u.endswith("/api/session") or u.endswith("/api/chat")]
    page.locator("#review-draft").click();expect(page.locator("#app")).to_have_attribute("data-view","work")
+   page.locator("#sample").click()
    dictate("show source",True);review_apply();expect(page.locator("#source")).to_have_class("active");expect(page.locator("#receipt")).to_contain_text("index.html")
    dictate("show preview",True);review_apply();page.frame_locator("#frame").get_by_text("Focus on what matters.").wait_for()
    dictate("show completed project",True);page.locator("#review-draft").click();expect(page.locator("#voice-status")).to_have_text("That answer or artifact isn't ready.");expect(page.locator("#run")).to_be_disabled()
    page.locator("#clear").click()
-   dictate("prepare research task");page.locator("#review-draft").click();expect(page.locator("#description")).to_contain_text("Find sources");expect(page.locator("#run")).to_be_disabled()
+   dictate("find sources on durable workflow replay and intent logging");page.locator("#review-draft").click();expect(page.locator("#description")).to_contain_text("Find sources");expect(page.locator("#run")).to_be_disabled()
    assert not [u for u in requests if u.endswith("/api/run") or u.endswith("/api/session") or u.endswith("/api/chat")]
    page.locator("#consent").check();page.locator("#run").click();page.get_by_text("Open research ↗",exact=True).wait_for(timeout=12000)
    dictate("show completed research");review_apply();expect(page.locator("#app")).to_have_attribute("data-view","work");expect(page.locator("#label")).to_contain_text("Live retrieval")

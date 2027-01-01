@@ -76,8 +76,10 @@ def manifest(p):
     files=[{"name":name,"bytes":len(p["files"][name].encode()),"sha256":digest(p["files"][name].encode())} for name in FILES]
     return {"format":"phantom-static-source/v1","title":p["title"],"summary":p["summary"],"entry":"index.html","files":files,"project_sha256":digest(canonical(p).encode()),"status":"review_required","preview":"inert static markup; source JavaScript not executed","deployment":"not deployed"}
 
-def archive(p):
-    m=manifest(p);buf=io.BytesIO()
+def archive(p,generation=None):
+    m=manifest(p)
+    if generation is not None:m["generation"]=generation
+    buf=io.BytesIO()
     with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
         def write(name,data):
             info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0))
