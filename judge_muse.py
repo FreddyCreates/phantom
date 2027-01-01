@@ -98,12 +98,15 @@ class ChatLedger:
              settled INTEGER CHECK(settled>=0 AND settled<=reserve), answer TEXT, receipt TEXT, error TEXT, created INTEGER NOT NULL,
              PRIMARY KEY(session,request_id), FOREIGN KEY(session) REFERENCES sessions(id));
              CREATE TABLE IF NOT EXISTS judge_chat_gate(id INTEGER PRIMARY KEY CHECK(id=1),blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));
+             CREATE TABLE IF NOT EXISTS judge_voice_admissions(session TEXT NOT NULL,request_id TEXT NOT NULL,fingerprint TEXT NOT NULL,frames INTEGER NOT NULL,state TEXT NOT NULL,reserve INTEGER NOT NULL CHECK(reserve=2000),receipt TEXT,error TEXT,created INTEGER NOT NULL,PRIMARY KEY(session,request_id),FOREIGN KEY(session) REFERENCES sessions(id));
              INSERT OR IGNORE INTO judge_chat_gate VALUES(1,0);""")
             columns={r["name"] for r in d.execute("PRAGMA table_info(judge_chat_turns)")}
             if "kind" not in columns:d.execute("ALTER TABLE judge_chat_turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat' CHECK(kind IN ('chat','build'))")
             d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Interrupted; not automatically replayed.' WHERE state IN ('pending','running')")
     def count(self,d):
-        return d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
+        a=d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
+        b=d.execute("SELECT count(*),coalesce(sum(reserve),0) FROM judge_voice_admissions").fetchone()
+        return a[0]+b[0],a[1]+b[1]
     def state(self,d,sid):
         rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? AND kind='chat' ORDER BY rowid",(sid,)).fetchall()
         n,spent=self.count(d);blocked=bool(d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0])

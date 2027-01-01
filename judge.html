@@ -9,7 +9,7 @@
 <main id="app" data-view="chat">
   <section id="chat-panel" class="chat-pane" aria-label="Conversation">
     <div class="chat-title"><div><span class="eyebrow">YOUR AGENT</span><h2>Today</h2></div><button id="header-details" class="icon" aria-label="About this demo">ⓘ</button></div>
-    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or external actions. Reviewed text conversations go to Meta Muse Spark 1.3 and are saved in this anonymous demo session. Do not enter private information. Browser speech may use its speech provider. Fixed tasks remain separate.</p></details>
+    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or external actions. Reviewed text conversations go to Meta Muse Spark 1.3 and are saved in this anonymous demo session. Do not enter private information. Browser speech may use its speech provider. Optional Record makes a local audio clip; only explicit transcription consent sends it to Meta. Audio and transcript are not retained by this transcription service. Fixed tasks remain separate.</p></details>
     <div id="conversation" aria-live="polite">
       <div class="welcome" id="welcome">
         <div class="avatar"><span></span></div>
@@ -27,16 +27,16 @@
       <div class="draft-line"><textarea id="voice-draft" rows="1" maxlength="4096" autocomplete="off" placeholder="Ask Phantom anything…" aria-label="Editable voice or text draft"></textarea><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
       <div id="review" hidden><label><input id="consent" type="checkbox"> <span id="consent-text">Send this fixed public task</span></label><details><summary>Details</summary><p id="scope"></p></details></div><label id="history-option" class="history-option" hidden><input id="include-history" type="checkbox"> Include earlier turns in this session</label>
       <div class="composer-actions">
-        <button id="voice" class="voice" aria-label="Select a task with voice"><span>◉</span> Voice</button>
+        <button id="voice" class="voice" aria-label="Browser dictation"><span>◉</span> Voice</button><button id="record" class="record" aria-label="Start voice recording" hidden disabled>◉ Voice</button>
         <span id="voice-status" role="status">Talk or choose a tool</span>
         <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
       </div>
-      <div id="status" role="status"></div>
+      <div id="record-review" hidden><span id="record-duration"></span><button id="record-cancel" class="tiny" aria-label="Discard recording">Discard</button><label><input id="record-consent" type="checkbox"> Send clip to Meta for transcription</label><button id="transcribe" class="primary" disabled>Transcribe</button></div><div id="status" role="status"></div>
     </div>
     <div class="footnote">Review before sending.</div>
   </section>
   <section class="workspace-pane" id="workspace-panel" aria-label="Workspace">
-    <div class="workspace-title"><div><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2></div><button id="workspace-close" class="icon workspace-toggle" aria-label="Back to chat">←</button></div>
+    <div class="workspace-title"><div><span class="eyebrow">PHANTOM COMPUTER</span><h2>Workspace</h2></div><div class="workspace-controls"><button id="workspace-voice" class="icon" aria-label="Speak workspace command">◉</button><button id="workspace-close" class="icon workspace-toggle" aria-label="Back to chat">←</button></div></div>
     <div class="artifact-nav" aria-label="Artifacts"><button id="sample" class="active">▣ <span>Example</span></button><button id="live-research" disabled>⌕ <span>Research</span></button><button id="live-build" disabled>⌘ <span>Project</span></button><button id="live-browser" disabled>▣ <span>Browser</span></button></div>
     <div id="work" hidden>
       <div class="artifact-title"><div><h3 id="title"></h3><p id="label"></p></div><a id="download" class="icon" aria-label="Download artifact" title="Download artifact">↓</a></div>
@@ -49,4 +49,4 @@
   </section>
 </main>
 <nav class="mobile-nav" aria-label="App navigation"><button id="mobile-chat" class="active" aria-label="Conversation"><span>◈</span>Chat</button><button id="mobile-workspace" aria-label="Workspace"><span>▣</span>Work <i id="work-dot" hidden></i></button></nav>
-<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge.js" defer></script></body></html>
+<script src="/pocket-turn.js" defer></script><script src="/voice-draft.js" defer></script><script src="/judge-voice-workspace.js" defer></script><script src="/judge.js" defer></script></body></html>

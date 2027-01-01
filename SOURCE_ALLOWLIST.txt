@@ -33,3 +33,13 @@ test_judge_muse.py
 judge_chat_browser_check.py
 test_judge_muse_build.py
 judge_muse_build_browser_check.py
+judge-voice-workspace.js
+judge-voice-workspace.test.cjs
+judge_voice_workspace_browser_check.py
+judge_muse_voice.py
+test_judge_muse_voice.py
+judge-recorded-voice.js
+judge-recorded-voice.test.mjs
+judge_voice_ledger.py
+test_judge_voice_ledger.py
+judge_recorded_voice_browser_check.py

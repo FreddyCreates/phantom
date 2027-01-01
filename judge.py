@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
 from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID
+from judge_muse_voice import MuseVoiceAdapter,MAX_AUDIO_BYTES
+from judge_voice_ledger import VoiceLedger
 from project_artifact import validate_project, manifest, archive, canonical, make_preview
 
 def history_scope(sid):
@@ -25,7 +27,7 @@ class Rejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 
 class Demo:
-    def __init__(self,path,search=None,model=None,chat_model=None):
+    def __init__(self,path,search=None,model=None,chat_model=None,voice_model=None):
         self.path=path;self.search=search or (lambda q:scholarly(q,fetch=lambda url:request_json(url,timeout=12)))
         self.model=model;self.lock=threading.Lock()
         with self.db() as d:
@@ -33,6 +35,7 @@ class Demo:
             CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));""")
             d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
         self.chat=ChatLedger(self.db,chat_model,self.lock)
+        self.voice=VoiceLedger(self.db,voice_model,self.chat,self.lock)
     @contextlib.contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=5); c.row_factory=sqlite3.Row
@@ -53,9 +56,10 @@ class Demo:
         with self.db() as d:
             rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
             chat=self.chat.state(d,sid)
+            voice=self.voice.state(d,sid)
         runs={r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
-        return {"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":chat["chat_available"] if self.chat.model else bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs,"history_scope":history_scope(sid),**chat}
+        return {"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":chat["chat_available"] if self.chat.model else bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs,"history_scope":history_scope(sid),**chat,**voice}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
         if not r:raise Rejected("Completed browser artifact unavailable.",404)
@@ -106,7 +110,7 @@ def server(demo,port,bind="127.0.0.1",secure=False):
         def send(self,status,value,typ="application/json",extra=None):
             data=value if isinstance(value,bytes) else canonical(value).encode()
             self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)))
-            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=()"}.items():self.send_header(k,v)
+            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=(), microphone=(self)"}.items():self.send_header(k,v)
             for k,v in (extra or {}).items():self.send_header(k,v)
             self.end_headers()
             try:self.wfile.write(data)
@@ -120,13 +124,14 @@ def server(demo,port,bind="127.0.0.1",secure=False):
             if self.headers.get("Origin") not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")):raise Rejected("Origin mismatch",403)
         def do_GET(self):
             try:
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript")}
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
                     p=validate_project(canonical(PREPARED))
-                    with demo.db() as d: availability=demo.chat.state(d,"")
-                    return self.send(200,{"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":availability["chat_available"] if demo.chat.model else bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
+                    with demo.db() as d:
+                        availability=demo.chat.state(d,"");voice=demo.voice.state(d,"")
+                    return self.send(200,{"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":availability["chat_available"] if demo.chat.model else bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path=="/api/browser.jpg":return self.send(200,demo.browser_image(self.sid()),"image/jpeg",{"Content-Disposition":"inline; filename=phantom-notes.jpg"})
@@ -142,6 +147,14 @@ def server(demo,port,bind="127.0.0.1",secure=False):
             try:
                 self.origin()
                 size=int(self.headers.get("Content-Length","0"))
+                if self.path=="/api/voice":
+                    sid=self.sid()
+                    if not demo.voice.adapter:raise Rejected("Recorded voice unavailable.",503)
+                    if self.headers.get("X-Phantom-Voice-Consent")!="yes" or self.headers.get("Content-Type")!="audio/wav" or not 46<=size<=MAX_AUDIO_BYTES:raise Rejected("Review a bounded WAV recording and consent first.")
+                    request_id=self.headers.get("X-Phantom-Voice-Request","")
+                    audio=self.rfile.read(size)
+                    if len(audio)!=size:raise Rejected("Incomplete recording.")
+                    return self.send(200,demo.voice.transcribe(sid,request_id,audio))
                 if not 0<size<=(26000 if self.path=="/api/chat" else 128) or self.headers.get("Content-Type")!="application/json":raise Rejected("Invalid request body.")
                 body=json.loads(self.rfile.read(size))
                 if self.path=="/api/session":
@@ -176,7 +189,8 @@ def server(demo,port,bind="127.0.0.1",secure=False):
     return LimitedServer((bind,port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");args=p.parse_args()
+    if args.enable_recorded_voice and not args.muse_connector:raise SystemExit("Recorded voice requires the reviewed custom connector.")
     if args.enable_muse and args.bind!="127.0.0.1":raise SystemExit("Direct Muse credential mode is private loopback only.")
     os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if root.is_symlink() or root.stat().st_mode&0o077 or (root/"owner.cap").exists() or (root/"phantom.sqlite").exists():raise SystemExit("Use a new private judge-only directory.")
@@ -185,6 +199,7 @@ def main():
     with (root/"judge.lock").open("a") as lease:
         fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
         chat_model=MuseAdapter(gateway=args.muse_connector) if args.muse_connector else MuseAdapter(os.environ.get("PHANTOM_MUSE_API_KEY")) if args.enable_muse else None
-        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model)
+        voice_model=MuseVoiceAdapter(args.muse_connector) if args.enable_recorded_voice else None
+        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model,voice_model=voice_model)
         server(demo,args.port,args.bind,args.secure_cookie).serve_forever()
 if __name__=="__main__":main()
