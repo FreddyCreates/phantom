@@ -9,12 +9,12 @@
 <main id="app" data-view="chat">
   <section id="chat-panel" class="chat-pane" aria-label="Conversation">
     <div class="chat-title"><div><span class="eyebrow">YOUR AGENT</span><h2>Today</h2></div><button id="header-details" class="icon" aria-label="About this demo">ⓘ</button></div>
-    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or actions. Browser speech may use its speech provider. The editable transcript stays in this page; only the selected fixed task is sent after review.</p></details>
+    <details id="about" hidden><summary>About the judge room</summary><p>Fixed public tasks. Separate anonymous session. Up to one research and one model build and one offline Notes browser job per session, until the global demo limit is reached.</p><p>No owner data, account, payments or external actions. Reviewed text conversations go to Meta Muse Spark 1.3 and are saved in this anonymous demo session. Do not enter private information. Browser speech may use its speech provider. Fixed tasks remain separate.</p></details>
     <div id="conversation" aria-live="polite">
       <div class="welcome" id="welcome">
         <div class="avatar"><span></span></div>
         <h1>What's on<br>your mind?</h1>
-        <p>Research an idea. Build something.</p>
+        <p>Talk, research, or build something.</p>
       </div>
       <div id="messages"></div>
       <div class="suggestions" id="suggestions">
@@ -24,11 +24,11 @@
       </div>
     </div>
     <div class="composer" id="composer">
-      <div class="draft-line"><input id="voice-draft" type="text" maxlength="160" autocomplete="off" placeholder="Say or type a task…" aria-label="Editable voice draft"><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
-      <div id="review" hidden><label><input id="consent" type="checkbox"> Send this fixed public task</label><details><summary>Details</summary><p id="scope"></p></details></div>
+      <div class="draft-line"><textarea id="voice-draft" rows="1" maxlength="4096" autocomplete="off" placeholder="Ask Phantom anything…" aria-label="Editable voice or text draft"></textarea><button id="review-draft" class="tiny" hidden>Review</button><button id="clear" class="tiny" aria-label="Clear selection" hidden>×</button></div><div class="prompt-line" id="task-preview" hidden><span id="description"></span></div>
+      <div id="review" hidden><label><input id="consent" type="checkbox"> <span id="consent-text">Send this fixed public task</span></label><details><summary>Details</summary><p id="scope"></p><label id="history-option" hidden><input id="include-history" type="checkbox"> Include earlier turns in this session</label></details></div>
       <div class="composer-actions">
         <button id="voice" class="voice" aria-label="Select a task with voice"><span>◉</span> Voice</button>
-        <span id="voice-status" role="status">Say “research”, “browser” or “build”</span>
+        <span id="voice-status" role="status">Talk or choose a tool</span>
         <button id="run" class="send" aria-label="Send selected task" disabled>↑</button>
       </div>
       <div id="status" role="status"></div>

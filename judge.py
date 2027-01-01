@@ -4,6 +4,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
+from judge_muse import ChatLedger, MuseAdapter, ChatRejected
 from project_artifact import validate_project, manifest, archive, canonical, make_preview
 
 QUERY="durable workflow replay intent logging"
@@ -20,13 +21,14 @@ class Rejected(ValueError):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 
 class Demo:
-    def __init__(self,path,search=None,model=None):
+    def __init__(self,path,search=None,model=None,chat_model=None):
         self.path=path;self.search=search or (lambda q:scholarly(q,fetch=lambda url:request_json(url,timeout=12)))
         self.model=model;self.lock=threading.Lock()
         with self.db() as d:
             d.executescript("""CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));""")
             d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
+        self.chat=ChatLedger(self.db,chat_model,self.lock)
     @contextlib.contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=5); c.row_factory=sqlite3.Row
@@ -44,10 +46,12 @@ class Demo:
         if not re.fullmatch(r"[a-f0-9]{64}",sid or ""):return False
         with self.db() as d:return bool(d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone())
     def state(self,sid):
-        with self.db() as d:rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+        with self.db() as d:
+            rows=d.execute("SELECT kind,state,result FROM runs WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+            chat=self.chat.state(d,sid)
         runs={r["kind"]:{"state":r["state"],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
-        return {"model_enabled":bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs}
+        return {"model_enabled":bool(self.model),"browser_enabled":notes_browser.available(),"query":QUERY,"runs":runs,**chat}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
         if not r:raise Rejected("Completed browser artifact unavailable.",404)
@@ -107,7 +111,9 @@ def server(demo,port,bind="127.0.0.1",secure=False):
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
-                    p=validate_project(canonical(PREPARED));return self.send(200,{"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model),"browser_enabled":notes_browser.available()})
+                    p=validate_project(canonical(PREPARED))
+                    with demo.db() as d: availability=demo.chat.state(d,"")
+                    return self.send(200,{"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.model),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path=="/api/browser.jpg":return self.send(200,demo.browser_image(self.sid()),"image/jpeg",{"Content-Disposition":"inline; filename=phantom-notes.jpg"})
@@ -118,23 +124,28 @@ def server(demo,port,bind="127.0.0.1",secure=False):
                     if kind=="research":return self.send(200,data["content"].encode(),"text/markdown; charset=utf-8",{"Content-Disposition":"attachment; filename=phantom-sources.md"})
                     return self.send(200,archive(validate_project(canonical(data["project"]))),"application/zip",{"Content-Disposition":"attachment; filename=phantom-project.zip"})
                 raise Rejected("Not found.",404)
-            except Rejected as e:return self.send(e.status,{"error":str(e)})
+            except (Rejected,ChatRejected) as e:return self.send(e.status,{"error":str(e)})
         def do_POST(self):
             try:
                 self.origin()
                 size=int(self.headers.get("Content-Length","0"))
-                if not 0<size<=128 or self.headers.get("Content-Type")!="application/json":raise Rejected("Invalid request body.")
+                if not 0<size<=(26000 if self.path=="/api/chat" else 128) or self.headers.get("Content-Type")!="application/json":raise Rejected("Invalid request body.")
                 body=json.loads(self.rfile.read(size))
                 if self.path=="/api/session":
                     if body!={}:raise Rejected("Only an empty session request is accepted.")
                     try:sid=self.sid()
                     except Rejected:sid=demo.session()
                     return self.send(200,{"ok":True},"application/json",{"Set-Cookie":"phantom_demo="+sid+"; Path=/; HttpOnly; SameSite=Strict"+("; Secure" if secure else "")})
+                if self.path=="/api/chat":
+                    if not isinstance(body,dict) or set(body)!={"request_id","text","include_history","consent"} or body["consent"] is not True:raise Rejected("Review the text and consent first.")
+                    sid=self.sid()
+                    if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"]):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
+                    return self.send(202,{"ok":True,"request_id":body["request_id"]})
                 if self.path=="/api/run":
                     if not isinstance(body,dict) or set(body)!={"kind","consent"} or body["consent"] is not True:raise Rejected("Review the fixed public workload and consent first.")
                     demo.submit(self.sid(),body["kind"]);return self.send(202,{"ok":True})
                 raise Rejected("Not found.",404)
-            except Rejected as e:return self.send(e.status,{"error":str(e)})
+            except (Rejected,ChatRejected) as e:return self.send(e.status,{"error":str(e)})
             except (ValueError,TypeError):return self.send(400,{"error":"Invalid request."})
     class LimitedServer(ThreadingHTTPServer):
         daemon_threads=True;request_queue_size=16
@@ -149,13 +160,15 @@ def server(demo,port,bind="127.0.0.1",secure=False):
     return LimitedServer((bind,port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");args=p.parse_args()
+    if args.enable_muse and args.bind!="127.0.0.1":raise SystemExit("Direct Muse credential mode is private loopback only.")
     os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if root.is_symlink() or root.stat().st_mode&0o077 or (root/"owner.cap").exists() or (root/"phantom.sqlite").exists():raise SystemExit("Use a new private judge-only directory.")
     path=root/"judge-demo.sqlite"
     if path.is_symlink():raise SystemExit("Judge state cannot be a link.")
     with (root/"judge.lock").open("a") as lease:
         fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None)
+        chat_model=MuseAdapter(gateway=args.muse_connector) if args.muse_connector else MuseAdapter(os.environ.get("PHANTOM_MUSE_API_KEY")) if args.enable_muse else None
+        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model)
         server(demo,args.port,args.bind,args.secure_cookie).serve_forever()
 if __name__=="__main__":main()

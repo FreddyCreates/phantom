@@ -1,0 +1,152 @@
+"""Bounded, server-side Meta text chat and durable judge-only micro-USD holds."""
+import hashlib,json,math,re,time,urllib.request
+from project_artifact import canonical
+MODEL="muse-spark-1.3"
+URL="https://api.meta.ai/v1/chat/completions"
+MAX_INPUT_BYTES=4096
+MAX_PROMPT_TOKENS=8192
+MAX_OUTPUT_TOKENS=1500
+MAX_RESPONSE_BYTES=12000
+RESERVE=20_000
+CAP=5_000_000
+MAX_TURNS=5
+MAX_ADMISSIONS=250
+# Rates in hundredths of a micro-dollar per token; ceil once at the receipt.
+RATE_INPUT=125
+RATE_CACHED=125 # conservative full input rate; cache discount not assumed
+RATE_OUTPUT=425
+DEVELOPER="You are Phantom, a helpful personal work assistant. Answer the user's actual text naturally and accurately. This conversation is text-only: you have no tools, browser, wallet, accounts, credentials, or action permissions. Never claim an action was executed, invent sources, or pretend access to current information. Provide useful explanations, plans or drafts; be clear about uncertainty."
+class ChatRejected(ValueError):
+    def __init__(self,message,status=400):super().__init__(message);self.status=status
+class Uncertain(ValueError):pass
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):raise Uncertain("Unexpected provider redirect")
+def bounded_text(value):
+    if not isinstance(value,str) or not value.strip() or len(value.encode("utf-8"))>MAX_INPUT_BYTES or any(ord(c)<32 and c not in ("\n","\t") for c in value):raise ChatRejected("Enter up to 4 KiB of ordinary text.")
+    return value.strip()
+def token_count(v):
+    if type(v) is not int or v<0:raise Uncertain("Unverified token count")
+    return v
+def usage_cost(usage):
+    if not isinstance(usage,dict):raise Uncertain("Missing usage")
+    p=token_count(usage.get("prompt_tokens"));o=token_count(usage.get("completion_tokens"));total=token_count(usage.get("total_tokens"))
+    details=usage.get("prompt_tokens_details",{})
+    if details is None:details={}
+    if not isinstance(details,dict):raise Uncertain("Invalid cached-token details")
+    cached=token_count(details.get("cached_tokens",0))
+    if cached>p or total!=p+o or p>MAX_PROMPT_TOKENS or o>MAX_OUTPUT_TOKENS:raise Uncertain("Usage outside approved bounds")
+    out_details=usage.get("completion_tokens_details",{})
+    if out_details is None:out_details={}
+    if not isinstance(out_details,dict):raise Uncertain("Invalid completion-token details")
+    reasoning=token_count(out_details.get("reasoning_tokens",0))
+    if reasoning>o:raise Uncertain("Reasoning tokens exceed total output")
+    micro=(p*RATE_INPUT+o*RATE_OUTPUT+99)//100
+    if micro>RESERVE:raise Uncertain("Provider usage exceeded reservation")
+    return {"prompt_tokens":p,"cached_tokens":cached,"completion_tokens":o,"reasoning_tokens":reasoning,"total_tokens":total,"micro_usd":micro}
+def validate_response(raw):
+    if not isinstance(raw,dict) or raw.get("model")!=MODEL:raise Uncertain("Unverified model identity")
+    pid=raw.get("id")
+    if not isinstance(pid,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,180}",pid):raise Uncertain("Missing provider completion identity")
+    u=usage_cost(raw.get("usage"));choices=raw.get("choices")
+    if not isinstance(choices,list) or len(choices)!=1 or not isinstance(choices[0],dict):raise Uncertain("Unverified response shape")
+    ch=choices[0];msg=ch.get("message");finish=ch.get("finish_reason")
+    if not isinstance(msg,dict) or msg.get("role")!="assistant" or finish not in ("stop","length","content_filter","tool_calls"):raise Uncertain("Unverified completion")
+    content=msg.get("content")
+    usable=finish=="stop" and not msg.get("tool_calls") and isinstance(content,str) and bool(content.strip()) and len(content.encode())<=MAX_RESPONSE_BYTES
+    receipt={"provider":"Meta Model API","model":MODEL,"completion_id":pid,"finish_reason":finish,"tariff":"muse-spark-1.3-standard-20261231",**u}
+    return {"answer":content if usable else None,"state":"complete" if usable else "unavailable","receipt":receipt,"error":None if usable else "The response reached its output limit. This turn was not replayed." if finish=="length" else "The provider returned no usable text. This turn was not replayed."}
+def messages_for(prompt,history=()):
+    # Entire user/history message content shares a 4096-byte envelope. Fixed
+    # developer instructions + framing are separate bounded overhead.
+    prompt=bounded_text(prompt);remaining=MAX_INPUT_BYTES-len(prompt.encode())
+    kept=[]
+    for user,answer in reversed(history):
+        if not isinstance(user,str) or not isinstance(answer,str):continue
+        size=len(user.encode())+len(answer.encode())
+        if size>remaining:break
+        kept[:0]=[{"role":"user","content":user},{"role":"assistant","content":answer}];remaining-=size
+    return [{"role":"developer","content":DEVELOPER},*kept,{"role":"user","content":prompt}]
+class MuseAdapter:
+    def __init__(self,key=None,gateway=None):
+        if (key is None)==(gateway is None):raise ValueError("Choose exactly one reviewed Muse transport")
+        if gateway is not None:
+            if not isinstance(gateway,str) or not re.fullmatch(r"http://sprite\.internal/v1/gateway/custom_api/[A-Za-z0-9_-]{3,120}",gateway):raise ValueError("Invalid reviewed Muse custom connector")
+            self._url=gateway+"/v1/chat/completions";self._key=None;self.transport="fly-custom-api"
+        else:
+            if not isinstance(key,str) or not key.strip() or any(x in key for x in "\r\n"):raise ValueError("Muse server credential unavailable")
+            self._key=key;self._url=URL;self.transport="direct-private-test"
+    def __call__(self,messages):
+        payload={"model":MODEL,"messages":messages,"max_completion_tokens":MAX_OUTPUT_TOKENS,"reasoning_effort":"low","n":1,"stream":False}
+        headers={"Content-Type":"application/json","Accept":"application/json"}
+        if self._key is not None:headers["Authorization"]="Bearer "+self._key
+        request=urllib.request.Request(self._url,data=canonical(payload).encode(),headers=headers,method="POST")
+        # No proxy inheritance, redirects, retries, streaming or configurable host.
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=60) as response:
+            data=response.read(250001)
+            if len(data)>250000:raise Uncertain("Provider reply exceeded transport limit")
+        result=validate_response(json.loads(data));result["receipt"]["transport"]=self.transport;return result
+class ChatLedger:
+    def __init__(self,db,model,worker_lock):
+        self.db=db;self.model=model;self.worker_lock=worker_lock
+        with db() as d:
+            d.executescript("""CREATE TABLE IF NOT EXISTS judge_chat_turns(
+             session TEXT NOT NULL, request_id TEXT NOT NULL, prompt TEXT NOT NULL, include_history INTEGER NOT NULL,
+             messages TEXT NOT NULL, state TEXT NOT NULL, reserve INTEGER NOT NULL CHECK(reserve>0),
+             settled INTEGER CHECK(settled>=0 AND settled<=reserve), answer TEXT, receipt TEXT, error TEXT, created INTEGER NOT NULL,
+             PRIMARY KEY(session,request_id), FOREIGN KEY(session) REFERENCES sessions(id));
+             CREATE TABLE IF NOT EXISTS judge_chat_gate(id INTEGER PRIMARY KEY CHECK(id=1),blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));
+             INSERT OR IGNORE INTO judge_chat_gate VALUES(1,0);""")
+            d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Interrupted; not automatically replayed.' WHERE state IN ('pending','running')")
+    def count(self,d):
+        return d.execute("SELECT count(*),coalesce(sum(coalesce(settled,reserve)),0) FROM judge_chat_turns").fetchone()
+    def state(self,d,sid):
+        rows=d.execute("SELECT request_id,prompt,state,answer,receipt,error FROM judge_chat_turns WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+        n,spent=self.count(d);blocked=bool(d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0])
+        result=[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]
+        return {"chat_enabled":bool(self.model),"chat_available":bool(self.model) and not blocked and n<MAX_ADMISSIONS and spent+RESERVE<=CAP,"chat_remaining":max(0,MAX_TURNS-len(rows)),"chat_turns":result}
+    def admit(self,sid,request_id,prompt,include_history):
+        if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id) or type(include_history) is not bool:raise ChatRejected("Invalid conversation request")
+        prompt=bounded_text(prompt)
+        with self.db() as d:
+            d.execute("BEGIN IMMEDIATE")
+            existing=d.execute("SELECT prompt,include_history FROM judge_chat_turns WHERE session=? AND request_id=?",(sid,request_id)).fetchone()
+            if existing:
+                if existing["prompt"]!=prompt or bool(existing["include_history"])!=include_history:raise ChatRejected("Request identity already in use",409)
+                return False
+            if not self.model:raise ChatRejected("Conversation model unavailable.",503)
+            if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Conversation service paused.",503)
+            own=d.execute("SELECT prompt,answer,state FROM judge_chat_turns WHERE session=? ORDER BY rowid",(sid,)).fetchall()
+            if len(own)>=MAX_TURNS:raise ChatRejected("Demo conversation allowance reached.",429)
+            if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One conversation turn at a time.",409)
+            n,spent=self.count(d)
+            if n>=MAX_ADMISSIONS or spent+RESERVE>CAP:raise ChatRejected("Demo conversation budget reached.",429)
+            history=[(r["prompt"],r["answer"]) for r in own if r["state"]=="complete" and r["answer"]] if include_history else []
+            messages=messages_for(prompt,history)
+            d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created) VALUES(?,?,?,?,?,'pending',?,?)",(sid,request_id,prompt,int(include_history),canonical(messages),RESERVE,int(time.time())))
+        return True
+    def run(self,sid,request_id):
+        with self.worker_lock:
+            with self.db() as d:
+                d.execute("BEGIN IMMEDIATE")
+                if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:
+                    d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Conversation service paused.' WHERE session=? AND request_id=? AND state='pending'",(sid,request_id));return
+                row=d.execute("SELECT messages FROM judge_chat_turns WHERE session=? AND request_id=? AND state='pending'",(sid,request_id)).fetchone()
+                if not row:return
+                d.execute("UPDATE judge_chat_turns SET state='running' WHERE session=? AND request_id=?",(sid,request_id))
+            try:
+                result=self.model(json.loads(row["messages"]))
+                # The adapter owns provider validation. Recheck cost and identity
+                # at the settlement boundary; never accept a fake decimal total.
+                receipt=result["receipt"];cost=receipt["micro_usd"]
+                if (receipt.get("provider")!="Meta Model API" or receipt.get("model")!=MODEL or type(cost) is not int or not 0<=cost<=RESERVE or result.get("state") not in ("complete","unavailable")):raise Uncertain("Invalid receipt")
+                computed=usage_cost({"prompt_tokens":receipt.get("prompt_tokens"),"completion_tokens":receipt.get("completion_tokens"),"total_tokens":receipt.get("total_tokens"),"prompt_tokens_details":{"cached_tokens":receipt.get("cached_tokens")},"completion_tokens_details":{"reasoning_tokens":receipt.get("reasoning_tokens")}})
+                if computed["micro_usd"]!=cost:raise Uncertain("Receipt cost mismatch")
+                with self.db() as d:
+                    d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=? WHERE session=? AND request_id=? AND state='running'",(result["state"],cost,result["answer"],canonical(receipt),result["error"],sid,request_id))
+            except Uncertain:
+                with self.db() as d:
+                    d.execute("UPDATE judge_chat_gate SET blocked=1 WHERE id=1")
+                    d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Provider usage or provenance could not be verified. Turn not replayed.' WHERE session=? AND request_id=? AND state='running'",(sid,request_id))
+            except Exception:
+                with self.db() as d:
+                    d.execute("UPDATE judge_chat_turns SET state='uncertain',error='The provider did not complete reliably. Turn not replayed.' WHERE session=? AND request_id=? AND state='running'",(sid,request_id))
