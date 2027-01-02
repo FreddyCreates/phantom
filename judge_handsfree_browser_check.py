@@ -34,14 +34,20 @@ with tempfile.TemporaryDirectory() as tmp:
    # do not exhaust 8-new-guests/60s across two synthetic suites.
    demo=Demo(Path(tmp)/f'judge-{width}.sqlite',voice_model=voice,chat_model=chat)
    srv=server(demo,0);threading.Thread(target=srv.serve_forever,daemon=True).start();base='http://127.0.0.1:'+str(srv.server_port)
-   for scenario in ('loop','edit','cancel-asr','cancel-chat','work-draft'):
+   for scenario in ('loop','edit','cancel-asr','cancel-chat','work-draft','workspace-voice','stop-review'):
     page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width==390,has_touch=width==390);page.add_init_script(INIT);errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append((r.method,r.url)))
     page.route('**/*',lambda r:r.continue_() if r.request.url==base or r.request.url.startswith(base+'/') else r.abort())
     page.goto(base);expect(page.locator('#handsfree-toggle')).to_be_enabled();assert page.evaluate('fixture.tracks.length')==0
     def tap(sel):
       target=page.locator(sel);target.tap() if width==390 else target.click()
     def begin(history=False):
-      tap('#handsfree-toggle');expect(page.locator('#handsfree-dialog')).to_be_visible();expect(page.locator('#handsfree-start')).to_be_disabled();assert page.evaluate('fixture.tracks.length')==0
+      
+      if scenario=='workspace-voice':
+        if width==390:tap('#header-workspace')
+        else:tap('#workspace-home')
+        tap('#workspace-voice');expect(page.locator('#app')).to_have_attribute('data-view','chat')
+      else:tap('#handsfree-toggle')
+      expect(page.locator('#handsfree-dialog')).to_be_visible();expect(page.locator('#handsfree-start')).to_be_disabled();assert page.evaluate('fixture.tracks.length')==0
       page.locator('#handsfree-audio-consent').check();expect(page.locator('#handsfree-start')).to_be_disabled();page.locator('#handsfree-chat-consent').check()
       if history:page.locator('#handsfree-history-consent').check()
       tap('#handsfree-start');expect(page.locator('#handsfree-status')).to_contain_text('Listening');assert page.evaluate('fixture.tracks.at(-1).enabled')
@@ -76,6 +82,10 @@ with tempfile.TemporaryDirectory() as tmp:
       asr_release.clear();utterance('Help me understand a comet.');wait_for(lambda:len(calls)==before_voice+1);track_off();tap('#handsfree-stop');asr_release.set();page.wait_for_timeout(700);expect(page.locator('#voice-draft')).to_have_value('');assert posts('/api/chat')==0 and page.evaluate('fixture.spoken.length')==0 and page.evaluate("fixture.tracks.at(-1).readyState==='ended'")
     elif scenario=='cancel-chat':
       chat_release.clear();utterance('What is a star?');wait_for(lambda:len(chats)==before_chat+1);track_off();tap('#handsfree-stop');chat_release.set();expect(page.get_by_text('A clear answer '+str(before_chat+1)+'.',exact=True)).to_be_visible(timeout=12000);assert posts('/api/chat')==1 and page.evaluate('fixture.spoken.length')==0 and page.evaluate("fixture.tracks.at(-1).readyState==='ended'")
+    elif scenario=='workspace-voice':
+      utterance('Please explain an eclipse.');expect(page.locator('#voice-draft')).to_have_value('Please explain an eclipse.');assert posts('/api/chat')==0;tap('#handsfree-send-now');expect(page.locator('#handsfree-bar')).to_have_attribute('data-phase','speaking',timeout=12000);assert posts('/api/chat')==1;tap('#handsfree-stop');assert page.evaluate("fixture.tracks.at(-1).readyState==='ended'")
+    elif scenario=='stop-review':
+      utterance('Please explain a cloud.');expect(page.locator('#voice-draft')).to_have_value('Please explain a cloud.');tap('#handsfree-stop');page.wait_for_timeout(3300);assert posts('/api/chat')==0;assert page.evaluate("fixture.tracks.at(-1).readyState==='ended'")
     else:
       utterance('Publish the report and send payment.');expect(page.locator('#voice-draft')).to_have_value('Publish the report and send payment.');expect(page.locator('#handsfree-status')).to_contain_text('saved as a draft');page.wait_for_timeout(3300);assert posts('/api/chat')==0 and page.evaluate("fixture.tracks.at(-1).readyState==='ended'");expect(page.locator('#run')).to_be_disabled()
     assert posts('/api/build')==posts('/api/research')==posts('/api/run')==0

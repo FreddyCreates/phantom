@@ -1,0 +1,2 @@
+# Optional reviewed realtime transport; default runtime unchanged when disabled.
+websockets==16.0

@@ -12,7 +12,7 @@ class ProviderTests(unittest.TestCase):
   r=raw();r["usage"]["prompt_tokens_details"]["cached_tokens"]=100;self.assertEqual(validate_response(r)["receipt"]["micro_usd"],2521)
   maximum=usage_cost({"prompt_tokens":8192,"completion_tokens":1500,"total_tokens":9692})
   self.assertLessEqual(maximum["micro_usd"],RESERVE)
-  for bad in (raw(p=8193),raw(o=1501),raw(reasoning=542),{**raw(),"model":"other"},raw(p=-1)):
+  for bad in (raw(p=8193),raw(o=MAX_OUTPUT_TOKENS+1),raw(reasoning=542),{**raw(),"model":"other"},raw(p=-1)):
    with self.assertRaises(Uncertain):validate_response(bad)
  def test_null_length_and_tool_result(self):
   r=validate_response(raw(None,"length"));self.assertEqual(r["state"],"unavailable");self.assertEqual(r["receipt"]["finish_reason"],"length");self.assertEqual(r["receipt"]["micro_usd"],2521)
@@ -27,7 +27,7 @@ class ProviderTests(unittest.TestCase):
    opener.return_value.open.return_value=Body()
    a=MuseAdapter("synthetic-test-key");r=a(messages_for("Explain tasks"))
    req=opener.return_value.open.call_args.args[0];body=json.loads(req.data)
-   self.assertEqual(req.full_url,URL);self.assertEqual(req.get_method(),"POST");self.assertEqual(body["model"],MODEL);self.assertEqual(body["max_completion_tokens"],1500);self.assertEqual(body["reasoning_effort"],"low");self.assertEqual(body["n"],1);self.assertFalse(body["stream"]);self.assertNotIn("tools",body);self.assertEqual(opener.return_value.open.call_count,1);self.assertNotIn("synthetic-test-key",json.dumps(r))
+   self.assertEqual(req.full_url,URL);self.assertEqual(req.get_method(),"POST");self.assertEqual(body["model"],MODEL);self.assertEqual(body["max_completion_tokens"],MAX_OUTPUT_TOKENS);self.assertEqual(body["reasoning_effort"],"low");self.assertEqual(body["n"],1);self.assertFalse(body["stream"]);self.assertNotIn("tools",body);self.assertEqual(opener.return_value.open.call_count,1);self.assertNotIn("synthetic-test-key",json.dumps(r))
  def test_exact_custom_gateway_without_authorization(self):
   class Body:
    def __enter__(self):return self
@@ -42,9 +42,9 @@ class ProviderTests(unittest.TestCase):
   for bad in ("https://sprite.internal/v1/gateway/custom_api/fixture","http://sprite.internal/v1/gateway/custom_api/../other","http://sprite.internal/v1/gateway/openrouter/fixture","http://example.invalid"):
    with self.assertRaises(ValueError):MuseAdapter(gateway=bad)
  def test_bounded_history(self):
-  full=messages_for("x"*4096,[("previous","answer")]);self.assertEqual(len(full),2)
+  full=messages_for("x"*4096,[("previous","answer")]);self.assertEqual(len(full),4);self.assertEqual(full[-1]["content"],"x"*4096)
   result=messages_for("next",[("prior","answer")]);self.assertEqual(result[-3]["content"],"prior")
-  with self.assertRaises(ChatRejected):messages_for("é"*2049)
+  with self.assertRaises(ChatRejected):messages_for("é"*(MAX_CURRENT_BYTES//2+1))
   with self.assertRaises(ChatRejected):messages_for("bad\0")
 class LedgerTests(unittest.TestCase):
  def setUp(self):

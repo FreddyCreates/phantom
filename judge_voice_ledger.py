@@ -15,7 +15,7 @@ class VoiceLedger:
     def state(self,d,sid):
         from judge_muse import CAP,MAX_ADMISSIONS
         rows=d.execute("SELECT request_id,state,receipt,error,diagnostic FROM judge_voice_admissions WHERE session=? ORDER BY rowid",(sid,)).fetchall()
-        remaining=max(0,self.session_cap-len(rows))
+        remaining=self.chat.shared_remaining(d,sid,VOICE_RESERVE_MICRO_USD) if self.chat.fair_policy else max(0,self.session_cap-len(rows))
         return {"recorded_voice_enabled":bool(self.adapter),"recorded_voice_available":bool(self.adapter) and remaining>0 and self.chat.model_available(d,sid,VOICE_RESERVE_MICRO_USD),"recorded_voice_remaining":remaining,"recorded_voice_receipts":[{**dict(r),"receipt":json.loads(r["receipt"]) if r["receipt"] else None} for r in rows]}
     def transcribe(self,sid,request_id,audio):
         from judge_muse import CAP,MAX_ADMISSIONS
@@ -32,7 +32,7 @@ class VoiceLedger:
             if not self.adapter:raise ChatRejected("Recorded voice unavailable. Use dictation or type.",503)
             if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
             own=d.execute("SELECT state FROM judge_voice_admissions WHERE session=?",(sid,)).fetchall()
-            if len(own)>=self.session_cap:raise ChatRejected("Recording allowance reached.",429)
+            if not self.chat.fair_policy and len(own)>=self.session_cap:raise ChatRejected("Recording allowance reached.",429)
             if any(r["state"] in ("pending","running") for r in own):raise ChatRejected("One recording at a time.",409)
             self.chat.require_admission(d,sid,VOICE_RESERVE_MICRO_USD)
             d.execute("INSERT INTO judge_voice_admissions(session,request_id,fingerprint,frames,state,reserve,created) VALUES(?,?,?,?,'pending',?,?)",(sid,request_id,fingerprint,frames,VOICE_RESERVE_MICRO_USD,int(time.time())))

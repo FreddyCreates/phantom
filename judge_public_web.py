@@ -1,5 +1,5 @@
 """Reviewed, allowlisted public HTTPS page reader; no browser or action capability."""
-import base64, hashlib, html, http.client, ipaddress, json, os, socket, ssl, subprocess, sys, time
+import base64, hashlib, html, http.client, ipaddress, json, os, re, socket, ssl, subprocess, sys, time
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +15,17 @@ def source(source_id):
  if not isinstance(source_id,str) or source_id not in SOURCES:raise WebUnavailable("Select an reviewed public source from the list.")
  return SOURCES[source_id]
 def catalog():return [{"id":k,"name":v["name"],"url":v["url"]} for k,v in SOURCES.items()]
+def supplied_source(text):
+ """Recognize only one exact catalog URL, never discover or normalize another target."""
+ if not isinstance(text,str) or len(text.encode('utf-8'))>4096:return None
+ matches=re.findall(r'https?://[^\s<>"\']+',text,flags=re.I)
+ if len(matches)!=1:return None
+ url=matches[0].rstrip('.,!?;:)]}')
+ return next((k for k,v in SOURCES.items() if v['url']==url),None)
+def reviewed_question(text,source_id):
+ if text is None:return None
+ if not isinstance(text,str) or not text.strip() or len(text.encode('utf-8'))>2800 or any(ord(c)<32 and c not in ('\n','\t') for c in text) or supplied_source(text)!=source_id:raise WebUnavailable('Review one exact supported URL and a question up to 2800 UTF-8 bytes.')
+ return text.strip()
 def public_address(value):
  try:
   ip=ipaddress.ip_address(value)

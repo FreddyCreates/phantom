@@ -15,3 +15,27 @@ test("selected locale uses only matching installed local voices",()=>{
  assert(h.speakLocal("Hola"));assert.equal(spoken[0].voice,es);locale="ar-SA";assert(!h.speakLocal("مرحبا"));assert.equal(spoken.length,1);assert.match(statuses.at(-1).text,/No matching on-device/);
  locale="en-US";assert(h.speakLocal("hello"));assert.equal(spoken[1].voice,en);
 });
+test("reviewed voice handoff speaks a new chat even without the manual checkbox, never after cancellation",()=>{
+ const {h,spoken}=fixture();h.markSent(A,true);assert(h.acceptTurns([{request_id:A,state:"complete",answer:"Reviewed spoken question answered."}]));assert.equal(spoken.length,1);
+ h.markSent(B,true);h.interrupt();assert(!h.acceptTurns([{request_id:B,state:"complete",answer:"Cancelled"}]));assert.equal(spoken.length,1);
+});
+test("new work narration follows exact acknowledged thread and consent, speaks once, not on reload",()=>{
+ const {h,spoken}=fixture(),scope="a".repeat(64),other="b".repeat(64),thread="chat1";
+ const run={build:{thread_id:thread,state:"complete",result:{}}};
+ assert(!h.markWork({scope,thread,kind:"build"}));
+ assert(h.markWork({scope,thread,kind:"build",voiceApproved:true}));
+ assert(!h.acceptWork({build:{thread_id:thread,state:"running"}},{scope,thread}));
+ assert(h.acceptWork(run,{scope,thread}));assert.match(spoken[0].text,/project is ready/);
+ assert(!h.acceptWork(run,{scope,thread}));assert.equal(spoken.length,1);
+ h.markWork({scope,thread,kind:"build",voiceApproved:true});assert(!h.acceptWork(run,{scope:other,thread}));
+ h.markWork({scope,thread,kind:"build",voiceApproved:true});assert(!h.acceptWork(run,{scope,thread,hidden:true}));
+ h.markWork({scope,thread,kind:"build",voiceApproved:true});h.interrupt();assert(!h.acceptWork(run,{scope,thread}));
+ h.markWork({scope,thread,kind:"build",voiceApproved:true});assert(!h.acceptWork({build:{thread_id:"other",state:"complete"}},{scope,thread}));
+ assert.equal(spoken.length,1);
+});
+test("both captured transcript paths share source-aware routing and scoped work delivery",()=>{
+ const src=require("node:fs").readFileSync(require("node:path").join(__dirname,"judge.js"),"utf8");
+ assert.match(src,/function routeFinalTranscript\(text,held=false\)/);assert.match(src,/routeFinalTranscript\(result.transcript\)/);assert.match(src,/routeFinalTranscript\(text,held\)/);
+ assert.match(src,/sourceDraftReady\(text\)/);assert.match(src,/hfHistory&&hfScope===state\?\.history_scope&&hfThread===activeThread/);
+ assert.match(src,/markWorkDelivery\("build",voiceApprovedDraft\(\)\)/);assert.match(src,/conversationVoice.acceptWork\(next.runs/);
+});

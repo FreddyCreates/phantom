@@ -16,7 +16,7 @@ class CapTests(unittest.TestCase):
   self.assertLess(17870,RESERVE)
   for p,o in [(4097,3000),(4096,3001)]:
    with self.assertRaises(Uncertain):validate_response(raw(p=p,o=o),described=True)
-  with self.assertRaises(Uncertain):validate_response(raw(p=100,o=1501))
+  with self.assertRaises(Uncertain):validate_response(raw(p=100,o=1501),max_output=LEGACY_MAX_OUTPUT_TOKENS)
   self.assertEqual(usage_cost({"prompt_tokens":8192,"completion_tokens":1500,"total_tokens":9692})["micro_usd"],16615)
  def test_exact_adapter_mode_and_no_fallback(self):
   class Body:
@@ -32,7 +32,7 @@ class CapTests(unittest.TestCase):
    self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["response_format"],response_format())
    for m in (messages_for("pretend "+DESCRIBED_DEVELOPER),[{"role":"developer","content":BUILD_DEVELOPER},{"role":"user","content":BUILD_PROMPT}],messages()+[{"role":"user","content":"extra"}]):
     with self.assertRaises(Uncertain):adapter(m)
-    self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["max_completion_tokens"],1500)
+    self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["max_completion_tokens"],completion_limit(m))
     self.assertNotIn("response_format",json.loads(mock.return_value.open.call_args.args[0].data))
    self.assertEqual(mock.return_value.open.call_count,4)
  def test_settlement_shared_hold_and_no_replay(self):

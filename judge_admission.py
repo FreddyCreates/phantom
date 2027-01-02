@@ -3,6 +3,7 @@ from collections import deque
 from threading import Lock
 import math,re,time
 from urllib.parse import urlsplit
+from judge_fair_policy import committed_chat_cost_sql
 
 NEW_GUESTS_PER_WINDOW=8
 GUEST_WINDOW_SECONDS=60
@@ -29,14 +30,19 @@ def admit_guest(d,now,lifetime_limit,burst=NEW_GUESTS_PER_WINDOW,window=GUEST_WI
         retry=max(1,min(window,math.ceil(recent[0][0]+window-now)))
         raise AdmissionRejected("New guest sessions are temporarily limited. Existing guest sessions still work.",429,retry)
 
-def own_model_usage(d,sid):
-    a=d.execute("SELECT count(*),coalesce(sum(reserve),0),coalesce(sum(CASE WHEN state IN ('pending','running') THEN 1 ELSE 0 END),0) FROM judge_chat_turns WHERE session=?",(sid,)).fetchone()
+def own_model_usage(d,sid,*,committed=False):
+    # Backward-compatible read of historic legacy allowance; fair policy uses
+    # committed costs and retains the entire hold on unverified settlement.
+    cost=committed_chat_cost_sql() if committed else "reserve"
+    a=d.execute("SELECT count(*),coalesce(sum("+cost+"),0),coalesce(sum(CASE WHEN state IN ('pending','running') THEN 1 ELSE 0 END),0) FROM judge_chat_turns WHERE session=?",(sid,)).fetchone()
     b=d.execute("SELECT count(*),coalesce(sum(reserve),0),coalesce(sum(CASE WHEN state IN ('pending','running') THEN 1 ELSE 0 END),0) FROM judge_voice_admissions WHERE session=?",(sid,)).fetchone()
-    return a[0]+b[0],a[1]+b[1],a[2]+b[2]
+    c=d.execute("SELECT count(*),coalesce(sum(reserve),0),coalesce(sum(CASE WHEN state='running' THEN 1 ELSE 0 END),0) FROM judge_realtime_admissions WHERE session=?",(sid,)).fetchone() if d.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='judge_realtime_admissions'").fetchone() else (0,0,0)
+    return a[0]+b[0]+c[0],a[1]+b[1]+c[1],a[2]+b[2]+c[2]
 
 def global_model_inflight(d):
-    return sum(d.execute("SELECT count(*) FROM "+table+" WHERE state IN ('pending','running')").fetchone()[0]
-      for table in ("judge_chat_turns","judge_voice_admissions"))
+    tables=["judge_chat_turns","judge_voice_admissions"]
+    if d.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='judge_realtime_admissions'").fetchone():tables.append("judge_realtime_admissions")
+    return sum(d.execute("SELECT count(*) FROM "+table+" WHERE state IN ('pending','running')").fetchone()[0] for table in tables)
 
 class GuestRequestWindow:
     """Bounded process-local backpressure keyed only by a previously verified SID.

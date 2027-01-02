@@ -5,7 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
 import judge_public_web as public_web
-from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages,RESERVE
+from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages,RESERVE,CAP,MAX_ADMISSIONS
+from judge_fair_policy import FairJudgePolicy,verify_existing_policy,DEFAULT_FAIR_SHARES,MIN_FAIR_SHARES,MAX_FAIR_SHARES
 from judge_described_build import description,DESCRIBED_DEVELOPER
 from judge_site_ast import SITE_DEVELOPER,site_archive,site_manifest,node_preview_archive
 from judge_described_research import topic_text,source_register,InvalidTopic
@@ -19,6 +20,8 @@ from project_artifact import validate_project, manifest, archive, canonical, mak
 from judge_admission import AdmissionRejected,GuestRequestWindow,admit_guest,cookie_sid,origin_authority,NEW_GUESTS_PER_WINDOW,GUEST_WINDOW_SECONDS
 
 import judge_image_artifacts as images
+import judge_project_revisions as revisions
+import judge_realtime as realtime
 from judge_threads import ThreadRejected,require_thread,create_thread,map_work,work_thread,list_threads,history_scope
 
 QUERY="durable workflow replay intent logging"
@@ -48,14 +51,16 @@ def recover_research_register(value):
     except (ValueError,TypeError,KeyError,AttributeError):return None
 
 class Demo:
-    def __init__(self,path,search=None,model=None,chat_model=None,voice_model=None,guest_clock=time.time,web_fetch=None,voice_session_cap=2,agent_plans=False):
+    def __init__(self,path,search=None,model=None,chat_model=None,voice_model=None,guest_clock=time.time,web_fetch=None,voice_session_cap=2,agent_plans=None,fair_shares=None,realtime_adapter=None,realtime_seconds=realtime.DEFAULT_SECONDS):
         self.path=path;self.search=search or public_scholarly
         self.model=model;self.lock=threading.Lock();self.guest_clock=guest_clock;self.web_fetch=web_fetch
         with self.db() as d:
+            verify_existing_policy(d,None if fair_shares is None else FairJudgePolicy(fair_shares,CAP,MAX_ADMISSIONS))
             d.executescript("""CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS runs(session TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, result TEXT, PRIMARY KEY(session,kind), FOREIGN KEY(session) REFERENCES sessions(id));
             CREATE TABLE IF NOT EXISTS research_requests(session TEXT PRIMARY KEY, topic TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('fixed','described')), FOREIGN KEY(session) REFERENCES sessions(id));
             CREATE TABLE IF NOT EXISTS web_requests(session TEXT PRIMARY KEY, source_id TEXT NOT NULL, FOREIGN KEY(session) REFERENCES sessions(id));""")
+            if "question" not in {r["name"] for r in d.execute("PRAGMA table_info(web_requests)")}:d.execute("ALTER TABLE web_requests ADD COLUMN question TEXT")
             # Record only transitions observed after installation; old rows are not
             # backfilled with invented timestamps. Trigger writes share the run's
             # transaction, so a rolled-back admission cannot leave a receipt.
@@ -76,9 +81,10 @@ class Demo:
                 if register:d.execute("UPDATE runs SET state='complete',result=? WHERE session=? AND kind='research' AND state='running'",(canonical(register),row["session"]))
             d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
         if type(voice_session_cap) is not int or voice_session_cap not in (2,8):raise ValueError("Reviewed recording cap must be 2 or 8")
-        self.chat=ChatLedger(self.db,chat_model,self.lock,extra_voice=voice_session_cap-2,plan_enabled=agent_plans)
+        self.chat=ChatLedger(self.db,chat_model,self.lock,extra_voice=voice_session_cap-2,plan_enabled=(fair_shares is not None if agent_plans is None else agent_plans),fair_shares=fair_shares)
         self.voice=VoiceLedger(self.db,voice_model,self.chat,self.lock,session_cap=voice_session_cap)
-        with self.db() as d:images.install(d)
+        self.realtime=realtime.Ledger(self,realtime_adapter,realtime_seconds)
+        with self.db() as d:images.install(d);revisions.install(d)
         # Append exact admission order for new work only. Do not invent or
         # backfill order across historical tables that lacked a common clock.
         with self.db() as d:
@@ -129,7 +135,7 @@ class Demo:
         for kind,enabled,remaining,reserve in (("chat",chat["chat_enabled"],chat["chat_remaining"],RESERVE),("voice",voice["recorded_voice_enabled"],voice["recorded_voice_remaining"],VOICE_RESERVE_MICRO_USD)):
             reason=None
             if not enabled:reason="Model unavailable." if kind=="chat" else "Recorded voice unavailable."
-            elif remaining<=0:reason="This session's allowance has been used."
+            elif remaining<=0 and not self.chat.fair_policy:reason="This session's allowance has been used."
             else:
                 denied=self.chat.admission_error(d,sid,reserve,require_session=bool(sid))
                 if denied:reason=denied[0]
@@ -152,15 +158,20 @@ class Demo:
 
             chat=self.chat.state(d,sid)
             voice=self.voice.state(d,sid)
+            realtime_state=self.realtime.availability(d,sid)
             lanes=self.lane_availability(d,sid,chat,voice)
             build_available=lanes["build"]["available"]
             timeline=[{"kind":r["kind"],"item":r["item"]} for r in d.execute("SELECT kind,item FROM judge_timeline WHERE session=? AND (kind='chat' OR item IN ('research','web','build','browser')) ORDER BY seq",(sid,))]
-            web_row=d.execute("SELECT source_id FROM web_requests WHERE session=?",(sid,)).fetchone()
+            web_row=d.execute("SELECT source_id,question FROM web_requests WHERE session=?",(sid,)).fetchone()
             research_row=d.execute("SELECT topic,mode FROM research_requests WHERE session=?",(sid,)).fetchone()
             build_row=d.execute("SELECT prompt,messages FROM judge_chat_turns WHERE session=? AND request_id=? AND kind='build'",(sid,BUILD_ID)).fetchone()
             threads=list_threads(d,sid,chat["chat_turns"],{k:{"thread_id":v} for k,v in threads_by_work.items()})
             saved_images=images.list_images(d,sid)
+            build_revision=None
+            for row in rows:
+                if row["kind"]=="build" and row["state"]=="complete":build_revision=revisions.current(d,sid,json.loads(row["result"]))
         runs={r["kind"]:{"state":r["state"],"thread_id":threads_by_work[r["kind"]],"events":work_events[r["kind"]],"result":json.loads(r["result"]) if r["result"] else None} for r in rows}
+        if build_revision is not None:runs["build"]["result"]=build_revision
         if runs.get("research",{}).get("state")!="complete" and "research" in runs and isinstance(runs["research"]["result"],dict) and "_checkpoint" in runs["research"]["result"]:runs["research"]["result"]=None
         if runs.get("browser",{}).get("state")=="complete":runs["browser"]["result"].pop("jpeg",None)
         if runs.get("research",{}).get("state")=="complete":
@@ -177,7 +188,7 @@ class Demo:
             result=run["result"] if isinstance(run["result"],dict) else {}
             run["outcome"]="partial" if kind=="research" and run["state"]=="complete" and (result.get("report_unavailable") or isinstance(result.get("report"),dict) and result["report"].get("pdf_status")!="ready") else run["state"]
 
-        return {"images":saved_images,"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"web_request":dict(web_row) if web_row else None,"timeline":timeline,"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"browser_enabled":notes_browser.available(),"query":QUERY,"research_request":(dict(research_row) if research_row else {"topic":QUERY,"mode":"fixed"} if "research" in runs else None),"build_request":({"description":build_row["prompt"],"mode":"multipage" if json.loads(build_row["messages"])[0]["content"]==SITE_DEVELOPER else "described" if described_messages(json.loads(build_row["messages"])) else "fixed"} if build_row else None),"runs":runs,"chat_threads":threads,"history_scope":history_scope(sid),**chat,**voice}
+        return {"images":saved_images,"model_enabled":bool(self.chat.model or self.model),"build_provider":"muse-spark-1.3" if self.chat.model else "openrouter/free" if self.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"web_request":dict(web_row) if web_row else None,"timeline":timeline,"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"browser_enabled":notes_browser.available(),"query":QUERY,"research_request":(dict(research_row) if research_row else {"topic":QUERY,"mode":"fixed"} if "research" in runs else None),"build_request":({"description":build_row["prompt"],"mode":"multipage" if json.loads(build_row["messages"])[0]["content"]==SITE_DEVELOPER else "described" if described_messages(json.loads(build_row["messages"])) else "fixed"} if build_row else None),"runs":runs,"chat_threads":threads,"history_scope":history_scope(sid),**chat,**voice,**realtime_state}
     def browser_image(self,sid):
         with self.db() as d:r=d.execute("SELECT result FROM runs WHERE session=? AND kind='browser' AND state='complete'",(sid,)).fetchone()
         if not r:raise Rejected("Completed browser artifact unavailable.",404)
@@ -195,12 +206,12 @@ class Demo:
                 if report.get('packet_sha256')!=packet['sha256']:raise ValueError("Evidence packet mismatch")
             return artifact_bytes(report,kind)
         except (ValueError,TypeError,KeyError):raise Rejected("Saved research artifact integrity mismatch.",409) from None
-    def submit(self,sid,kind,brief=None,multipage=False,thread_id="main"):
+    def submit(self,sid,kind,brief=None,multipage=False,thread_id="main",question=None):
         if type(multipage) is not bool or multipage and (kind!="build" or brief is None):raise Rejected("Multipage build requires a reviewed description.")
         described=brief is not None
         if described:
             if kind=="web":
-                try:public_web.source(brief)
+                try:public_web.source(brief);question=public_web.reviewed_question(question,brief)
                 except public_web.WebUnavailable as e:raise Rejected(str(e)) from None
                 if not self.web_fetch:raise Rejected("Public page reader not enabled.",503)
             elif kind=="research":
@@ -221,8 +232,8 @@ class Demo:
             if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():
                 if work_thread(d,sid,kind)!=thread_id:raise Rejected("This guest already has that workload in another conversation. Open it in Workspace.",409)
                 if kind=="web":
-                    prior=d.execute("SELECT source_id FROM web_requests WHERE session=?",(sid,)).fetchone()
-                    if not prior or prior[0]!=brief:raise Rejected("This session already has a different public source.",409)
+                    prior=d.execute("SELECT source_id,question FROM web_requests WHERE session=?",(sid,)).fetchone()
+                    if not prior or prior["source_id"]!=brief or question is not None and prior["question"]!=question:raise Rejected("This session already has a different public source or question.",409)
                 if kind=="research":
                     prior=d.execute("SELECT topic,mode FROM research_requests WHERE session=?",(sid,)).fetchone()
                     prior_mode=prior["mode"] if prior else "fixed"
@@ -237,7 +248,7 @@ class Demo:
             if count>=({"research":MAX_RESEARCH,"web":MAX_RESEARCH,"build":MAX_BUILD,"browser":MAX_BROWSER}[kind]):raise Rejected("Global demo request budget reached.",429)
             if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid,brief if described else BUILD_PROMPT,described,multipage)
             d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"));map_work(d,sid,kind,thread_id)
-            if kind=="web":d.execute("INSERT INTO web_requests VALUES(?,?)",(sid,brief))
+            if kind=="web":d.execute("INSERT INTO web_requests(session,source_id,question) VALUES(?,?,?)",(sid,brief,question))
             if kind=="research":d.execute("INSERT INTO research_requests VALUES(?,?,?)",(sid,brief if described else QUERY,"described" if described else "fixed"))
         threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
     def run(self,sid,kind):
@@ -280,7 +291,7 @@ class Demo:
                             result["report"]=with_pdf(build_report(query,evidence,result["sha256"],packet=packet));result["synthesis_packet"]=packet
                     except (ValueError,TypeError,KeyError,OverflowError):result["report_unavailable"]="Evidence report unavailable; original source register preserved."
                 elif kind=="web":
-                    with self.db() as d:request=d.execute("SELECT source_id FROM web_requests WHERE session=?",(sid,)).fetchone()
+                    with self.db() as d:request=d.execute("SELECT source_id,question FROM web_requests WHERE session=?",(sid,)).fetchone()
                     if not request or not self.web_fetch:raise ValueError("Public reader unavailable")
                     result=self.web_fetch(request[0])
                     if result.get("receipt",{}).get("source_id")!=request[0] or result["receipt"].get("source_url")!=public_web.source(request[0])["url"] or hashlib.sha256(result["content"].encode()).hexdigest()!=result.get("sha256"):raise ValueError("Public source receipt mismatch")
@@ -361,17 +372,21 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
             try:
                 self.host()
                 if self.path.startswith("/api/"):self.origin(required=False)
-                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge-composer-menu.js":("judge-composer-menu.js","application/javascript"),"/judge-work-search.js":("judge-work-search.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-mic-worklet.js":("judge-mic-worklet.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
+                if self.path=="/api/realtime":
+                    self.origin();sid=self.sid()
+                    if not demo.realtime.adapter:raise Rejected("Live voice is not configured.",503)
+                    return realtime.serve(self,demo.realtime,sid)
+                static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge-realtime.js":("judge-realtime.js","application/javascript"),"/judge-composer-menu.js":("judge-composer-menu.js","application/javascript"),"/judge-work-search.js":("judge-work-search.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-mic-worklet.js":("judge-mic-worklet.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
                 if self.path=="/api/sample":
                     p=validate_project(canonical(PREPARED))
                     with demo.db() as d:
                         d.execute("BEGIN")
-                        availability=demo.chat.state(d,"");voice=demo.voice.state(d,"")
+                        availability=demo.chat.state(d,"");voice=demo.voice.state(d,"");rt=demo.realtime.availability(d)
                         lanes=demo.lane_availability(d,"",availability,voice)
                         build_available=lanes["build"]["available"]
-                    return self.send(200,{"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
+                    return self.send(200,{"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},**rt,"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path.startswith("/api/images/"):
@@ -423,15 +438,23 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                     image=base64.b64decode(data["jpeg"],validate=True)
                     if hashlib.sha256(image).hexdigest()!=data["receipt"].get("render_sha256"):raise Rejected("Capture evidence mismatch.",409)
                     return self.send(200,image,"image/jpeg")
+                if self.path.startswith("/api/build/revisions/"):
+                    match=re.fullmatch(r"/api/build/revisions/([0-8])\.zip",self.path)
+                    if not match:raise Rejected("Revision unavailable.",404)
+                    data,meta=revisions.revision_package(demo.db,self.sid(),int(match.group(1)))
+                    return self.send(200,data,"application/zip",{"Content-Disposition":"attachment; filename=phantom-project-v"+str(meta["version"])+".zip","X-Phantom-SHA256":meta["zip_sha256"]})
                 if self.path in ("/api/research.md","/api/build.zip"):
-                    kind="research" if self.path.endswith(".md") else "build";r=demo.state(self.sid())["runs"].get(kind,{})
+                    kind="research" if self.path.endswith(".md") else "build";sid=self.sid();r=demo.state(sid)["runs"].get(kind,{})
                     if r.get("state")!="complete":raise Rejected("Completed artifact unavailable.",404)
                     data=r["result"]
                     if kind=="research":return self.send(200,data["content"].encode(),"text/markdown; charset=utf-8",{"Content-Disposition":"attachment; filename=phantom-sources.md"})
+                    if data.get("project_revision"):
+                        payload,meta=revisions.revision_package(demo.db,sid,data["project_revision"]["version"])
+                        return self.send(200,payload,"application/zip",{"Content-Disposition":"attachment; filename=phantom-project-v"+str(meta["version"])+".zip","X-Phantom-SHA256":meta["zip_sha256"]})
                     payload=site_archive(data["project"],data["manifest"]["generation"]) if data.get("manifest",{}).get("format")=="phantom-multipage-static/v3" else archive(validate_project(canonical(data["project"])),generation=data.get("manifest",{}).get("generation"))
                     return self.send(200,payload,"application/zip",{"Content-Disposition":"attachment; filename=phantom-project.zip"})
                 raise Rejected("Not found.",404)
-            except (Rejected,ChatRejected,AdmissionRejected,ThreadRejected,images.ImageRefused) as e:return self.reply_error(e)
+            except (Rejected,ChatRejected,AdmissionRejected,ThreadRejected,images.ImageRefused,revisions.RevisionRejected) as e:return self.reply_error(e)
             except sqlite3.Error:return self.send(503,{"error":"Guest service temporarily unavailable. Refresh manually."})
         def do_POST(self):
             try:
@@ -460,7 +483,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                     audio=self.rfile.read(size)
                     if len(audio)!=size:raise Rejected("Incomplete recording.")
                     return self.send(200,demo.voice.transcribe(sid,request_id,audio))
-                size=self.body_size(26000 if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 3000 if self.path in ("/api/research","/api/research-synthesis") else 128)
+                size=self.body_size(22000 if self.path=="/api/build/revise" else 26000 if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 4096 if self.path=="/api/web" else 3000 if self.path in ("/api/research","/api/research-synthesis") else 128)
                 if self.headers.get_all("Content-Type")!=["application/json"]:raise Rejected("Invalid request body.")
                 body=self.read_json(size)
                 if self.path=="/api/session":
@@ -478,17 +501,17 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                         d.execute("BEGIN IMMEDIATE");tid=create_thread(d,sid)
                     return self.send(201,{"ok":True,"thread_id":tid})
                 if self.path=="/api/chat":
-                    if not isinstance(body,dict) or set(body)-{"locale","thread_id"} not in ({"request_id","text","include_history","consent"},{"request_id","text","include_history","consent","history_scope"}) or body["consent"] is not True:raise Rejected("Review the text and consent first.")
+                    if not isinstance(body,dict) or set(body)-{"locale","thread_id","source_sha256"} not in ({"request_id","text","include_history","consent"},{"request_id","text","include_history","consent","history_scope"}) or body["consent"] is not True:raise Rejected("Review the text and consent first.")
                     sid=self.sid();thread_id=body.get("thread_id","main")
                     with demo.db() as d:require_thread(d,sid,thread_id)
                     if body["include_history"] is True:
                         marker=body.get("history_scope")
                         if not isinstance(marker,str) or not hmac.compare_digest(marker,history_scope(sid,thread_id)):raise Rejected("Review the history choice for this session again.",403)
-                    if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"],body.get("locale"),thread_id):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
+                    if demo.chat.admit(sid,body["request_id"],body["text"],body["include_history"],body.get("locale"),thread_id,source_sha256=body.get("source_sha256")):threading.Thread(target=demo.chat.run,args=(sid,body["request_id"]),daemon=True).start()
                     return self.send(202,{"ok":True,"request_id":body["request_id"]})
                 if self.path=="/api/web":
-                    if not isinstance(body,dict) or set(body)-{"thread_id"}!={"source_id","consent"} or body["consent"] is not True:raise Rejected("Review and consent to the exact public source.")
-                    demo.submit(self.sid(),"web",body["source_id"],thread_id=body.get("thread_id","main"));return self.send(202,{"ok":True})
+                    if not isinstance(body,dict) or set(body)-{"thread_id","question"}!={"source_id","consent"} or body["consent"] is not True:raise Rejected("Review and consent to the exact public source.")
+                    demo.submit(self.sid(),"web",body["source_id"],thread_id=body.get("thread_id","main"),question=body.get("question"));return self.send(202,{"ok":True})
                 if self.path=="/api/research-synthesis":
                     if not isinstance(body,dict) or set(body)!={"packet_sha256","source_register_sha256","consent"} or body['consent'] is not True:raise Rejected("Review the exact evidence and consent to one model turn first.")
                     sid=self.sid();ident,admitted=demo.chat.admit_synthesis(sid,body['packet_sha256'],body['source_register_sha256'])
@@ -497,6 +520,8 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                 if self.path=="/api/research":
                     if not isinstance(body,dict) or set(body)-{"thread_id"}!={"topic","consent"} or body["consent"] is not True or not isinstance(body["topic"],str):raise Rejected("Review the public scholarly topic and consent first.")
                     demo.submit(self.sid(),"research",body["topic"],thread_id=body.get("thread_id","main"));return self.send(202,{"ok":True})
+                if self.path=="/api/build/revise":
+                    return self.send(200,revisions.revise(demo.db,self.sid(),body))
                 if self.path=="/api/build":
                     if not isinstance(body,dict) or set(body)-{"thread_id"} not in ({"description","consent"},{"description","consent","mode"}) or body["consent"] is not True or not isinstance(body["description"],str) or ("mode" in body and body["mode"]!="multipage"):raise Rejected("Review the static project description and consent first.")
                     demo.submit(self.sid(),"build",body["description"],multipage=body.get("mode")=="multipage",thread_id=body.get("thread_id","main"));return self.send(202,{"ok":True})
@@ -504,7 +529,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                     if not isinstance(body,dict) or set(body)-{"thread_id"}!={"kind","consent"} or body["consent"] is not True:raise Rejected("Review the fixed public workload and consent first.")
                     demo.submit(self.sid(),body["kind"],thread_id=body.get("thread_id","main"));return self.send(202,{"ok":True})
                 raise Rejected("Not found.",404)
-            except (Rejected,ChatRejected,AdmissionRejected,ThreadRejected,images.ImageRefused) as e:return self.reply_error(e)
+            except (Rejected,ChatRejected,AdmissionRejected,ThreadRejected,images.ImageRefused,revisions.RevisionRejected) as e:return self.reply_error(e)
             except sqlite3.Error:return self.send(503,{"error":"Guest service temporarily unavailable. Review state before another request."})
             except (ValueError,TypeError,UnicodeError):return self.send(400,{"error":"Invalid request."})
     class LimitedServer(ThreadingHTTPServer):
@@ -520,7 +545,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
     return LimitedServer((bind,port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--public-origin",help="Explicit reviewed public HTTPS origin; required for nonloopback bind");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");p.add_argument("--enable-agent-plans",action="store_true",help="Reviewed single-call structured proposals in ordinary chat; no automatic execution");p.add_argument("--voice-session-cap",type=int,choices=(2,8),default=2,help="Default 2; opt-in reviewed expanded guest voice envelope (shared lifetime cap unchanged)");p.add_argument("--enable-public-web",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--public-origin",help="Explicit reviewed public HTTPS origin; required for nonloopback bind");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");plans=p.add_mutually_exclusive_group();plans.add_argument("--enable-agent-plans",dest="enable_agent_plans",action="store_true",help="Reviewed single-call structured proposals; no automatic execution (default)");plans.add_argument("--disable-agent-plans",dest="enable_agent_plans",action="store_false",help="Explicit compatibility mode for a provider without structured proposals");p.set_defaults(enable_agent_plans=True);fair=p.add_mutually_exclusive_group();fair.add_argument("--judge-fair-shares",type=int,choices=range(MIN_FAIR_SHARES,MAX_FAIR_SHARES+1),default=DEFAULT_FAIR_SHARES,help="Number of fair guest cost/admission shares of unchanged total judge budget (default 4)");fair.add_argument("--judge-legacy-limits",action="store_true",help="Explicit legacy compatibility mode, not a model limit");p.add_argument("--voice-session-cap",type=int,choices=(2,8),default=2,help="Legacy compatibility mode only; fair policy uses shared judge quota");p.add_argument("--enable-public-web",action="store_true");p.add_argument("--enable-realtime-voice",action="store_true",help="Private reviewed loopback realtime voice only");p.add_argument("--realtime-session-seconds",type=int,default=realtime.DEFAULT_SECONDS,help="Operator review duration policy, funded from existing $5 ledger");args=p.parse_args()
     if args.bind!="127.0.0.1" and (not args.secure_cookie or not args.public_origin):raise SystemExit("Public judge requires secure cookie and an explicitly reviewed HTTPS origin.")
     if args.public_origin:
         try:origin_authority(args.public_origin)
@@ -528,6 +553,7 @@ def main():
         if not args.secure_cookie:raise SystemExit("Public HTTPS origin requires secure cookie.")
     if args.enable_recorded_voice and not args.muse_connector:raise SystemExit("Recorded voice requires the reviewed custom connector.")
     if args.enable_muse and args.bind!="127.0.0.1":raise SystemExit("Direct Muse credential mode is private loopback only.")
+    if args.enable_realtime_voice and (args.bind!="127.0.0.1" or args.public_origin):raise SystemExit("Realtime provider requires separate public transport/auth certification. Private loopback only.")
     os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if root.is_symlink() or root.stat().st_mode&0o077 or (root/"owner.cap").exists() or (root/"phantom.sqlite").exists():raise SystemExit("Use a new private judge-only directory.")
     path=root/"judge-demo.sqlite"
@@ -536,6 +562,7 @@ def main():
         fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
         chat_model=MuseAdapter(gateway=args.muse_connector) if args.muse_connector else MuseAdapter(os.environ.get("PHANTOM_MUSE_API_KEY")) if args.enable_muse else None
         voice_model=MuseVoiceAdapter(args.muse_connector) if args.enable_recorded_voice else None
-        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model,voice_model=voice_model,web_fetch=public_web.fetch_page if args.enable_public_web else None,voice_session_cap=args.voice_session_cap,agent_plans=args.enable_agent_plans)
+        rt_adapter=realtime.RealtimeAdapter(os.environ.get("PHANTOM_MUSE_REALTIME_KEY")) if args.enable_realtime_voice else None
+        demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model,voice_model=voice_model,web_fetch=public_web.fetch_page if args.enable_public_web else None,voice_session_cap=args.voice_session_cap,agent_plans=args.enable_agent_plans,fair_shares=None if args.judge_legacy_limits else args.judge_fair_shares,realtime_adapter=rt_adapter,realtime_seconds=args.realtime_session_seconds)
         server(demo,args.port,args.bind,args.secure_cookie,args.public_origin).serve_forever()
 if __name__=="__main__":main()

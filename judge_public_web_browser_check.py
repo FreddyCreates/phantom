@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(page.locator("#run")).to_be_enabled();assert not posts
     page.locator("#run").click();expect(page.locator("#live-web")).to_be_enabled(timeout=12000)
     if width==390:page.locator("#mobile-workspace").click()
-    page.locator("#live-web").click();expect(page.locator("#browser-image")).to_be_visible();assert page.locator("#browser-image").get_attribute("src")=="/api/web.jpg"
+    page.locator("#live-web").click();expect(page.locator("#public-source-view")).to_be_visible();expect(page.locator("#public-source-excerpts")).to_contain_text("Public heading");expect(page.locator("#browser-image")).to_be_hidden();page.locator("#public-source-capture-toggle").click();expect(page.locator("#browser-image")).to_be_visible();assert page.locator("#browser-image").get_attribute("src")=="/api/web.jpg"
     page.locator("#source").click();expect(page.locator("#receipt")).to_contain_text("Public heading")
     page.locator("#receipts").click();expect(page.locator("#receipt")).to_contain_text(capture["render_sha256"]);expect(page.locator("#receipt")).to_contain_text("fixture-only")
     page.reload();expect(page.locator("#live-web")).to_be_enabled(timeout=10000);assert len([u for u in posts if u.endswith("/api/web")])==1;assert not errors,errors

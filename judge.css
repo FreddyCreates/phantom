@@ -208,3 +208,35 @@ button.new-conversation:not(:disabled):hover,button.new-conversation:not(:disabl
 
 /* Local saved-work search; no new agent mode or outbound query. */
 .work-search{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#151a17;color:var(--muted)}.work-search input{min-width:0;flex:1;border:0;background:transparent;color:var(--text);font:inherit;font-size:12px;outline:none}.work-search:focus-within{border-color:#8fba9f}.work-search-status{font-size:11px;color:var(--muted);line-height:1.4}.work-search-results{display:grid;gap:7px}.work-search-results[hidden],#work-list[hidden]{display:none!important}.work-search-result{display:flex;flex-direction:column;align-items:start;text-align:start;gap:4px;padding:10px 12px;min-height:44px;overflow-wrap:anywhere;background:#182019;border-color:#36473b}.work-search-result strong{font-size:13px}.work-search-result small{font-size:10px;color:var(--muted)}.work-search-result span{font-size:11px;line-height:1.4;color:#d3dcd4;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}@media(max-width:850px){.work-search input{font-size:16px}}
+
+/* Direct review action, only present during the consented final-transcript window. */
+#handsfree-send-now{background:#bee9d1;color:#14251b;border-color:#bee9d1;font-weight:650}
+
+/* Version controls inside the existing project workspace, never another dashboard. */
+.project-revision-panel{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:8px;margin-block:8px;min-width:0;color:var(--text)}
+.project-revision-panel[hidden],#project-editor[hidden]{display:none!important}.revision-heading,.revision-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.revision-heading strong{font-size:13px}
+.project-revision-panel button,.project-revision-panel a{min-height:36px;font-size:12px;padding:8px 12px}.project-revision-panel small,#project-revision-status,#project-resume-note{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+#project-editor,#project-edit-fields{display:grid;gap:10px;min-width:0}#project-editor label{display:grid;gap:4px;color:var(--muted);font:12px system-ui}
+#project-editor input,#project-editor textarea,#project-editor select{border:1px solid var(--line);background:#141916;color:var(--text);padding:8px 10px;border-radius:8px;max-width:100%;width:100%;font:inherit;min-width:0;box-sizing:border-box}
+#project-editor details{border:1px solid var(--line);padding:6px 9px;border-radius:8px}#project-editor details[open]{display:grid;gap:8px}.project-revision-panel summary{cursor:pointer;padding:7px 0;font-size:12px}
+#project-version-list{display:grid;gap:8px;margin:6px 0}#project-version-list>div{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:7px 0}
+#project-version-list>div>div{min-width:0;display:grid;gap:3px}#project-version-list strong{font-size:12px;overflow-wrap:anywhere}#project-version-list a{flex:none;color:#c0eed2}
+#project-save-version{background:#bee9d1;color:#14251b;border-color:#bee9d1;font-weight:650}
+@media(max-width:850px){#project-editor input,#project-editor textarea,#project-editor select{font-size:16px}.project-revision-panel button,.project-revision-panel a{min-height:44px}#project-version-list>div{align-items:start;flex-wrap:wrap}}
+
+#handsfree-toggle,#record{display:none!important}.realtime-bar[hidden]{display:none}.realtime-bar{padding:8px 10px;border-radius:12px;background:#141818;border:1px solid #283331;margin-top:8px;font-size:.85rem}.realtime-bar p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.realtime-bar p:empty{display:none}.realtime-bar button{margin:4px 6px 0 0;color:#b6f7df;background:#202c29;border:1px solid #4b6e65;border-radius:7px;padding:5px 9px}.realtime-bar button[hidden]{display:none}#realtime-toggle[aria-pressed=true]{color:#a7f7d9;border-color:#6bcaae}
+
+
+/* Lean customer About and saved web source; no voice layout overrides. */
+#about{background:linear-gradient(145deg,#151a1e,#0e1215);border:1px solid #28333a;border-radius:18px;padding:16px;max-width:680px;color:var(--text);font-size:14px;max-height:min(70vh,520px);overflow:auto}
+#about .about-head{display:flex;gap:12px;align-items:center}
+#about .about-head img{border-radius:12px;flex:none}
+#about h3{font-size:20px;margin:0;color:var(--text)}#about p{margin:11px 0;line-height:1.55;color:var(--muted)}#about .about-head p{margin:3px 0}
+#about .about-capabilities{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
+#about li:before{content:"✓";color:var(--accent);margin-inline-end:9px}
+#about .about-start{width:100%;min-height:44px;border:0;border-radius:12px;background:var(--accent);color:#10241b;font-weight:700}
+#about .about-support{margin-top:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;font-size:12px}
+.public-source-view{padding:18px;display:grid;gap:14px;align-content:start;overflow-wrap:anywhere}
+.public-source-view[hidden]{display:none}.public-source-summary{border:1px solid var(--line);border-radius:16px;padding:18px;background:#141a20}.public-source-badge{font-size:11px;color:var(--accent);letter-spacing:.06em;text-transform:uppercase}.public-source-summary h3{margin:10px 0;font-size:24px;color:var(--text)}.public-source-summary p,.public-source-view p{line-height:1.6;color:var(--muted)}.public-source-summary a,.public-source-summary button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--text);text-decoration:none;background:#0d141a;margin:8px 8px 0 0}.public-source-summary a{background:var(--accent);color:#10241b;font-weight:700}.public-source-summary [hidden]{display:none}
+#public-source-excerpts:empty{display:none}#public-source-excerpts{padding:0 4px}#public-source-excerpts h4{margin:0 0 10px}#public-source-excerpts p{margin:6px 0}.public-source-capture-toggle{justify-self:start;min-height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);padding:8px 12px}#public-source-capture-status:empty{display:none}
+@media(max-width:600px){#about{padding:13px;max-height:65vh}.public-source-view{padding:12px}.public-source-summary{padding:14px}.public-source-summary a,.public-source-summary button{display:flex;width:100%;margin-right:0}.public-source-summary [hidden]{display:none}}

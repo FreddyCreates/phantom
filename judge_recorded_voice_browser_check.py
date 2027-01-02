@@ -27,10 +27,10 @@ with tempfile.TemporaryDirectory() as tmp:
    window.emitAudio=()=>window.fixture.contexts.at(-1).processor.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(4410).fill(.125)}});
    """)
    page.goto("http://127.0.0.1:"+str(srv.server_port))
-   expect(page.locator("#record")).to_be_enabled(timeout=10000);expect(page.locator("#record")).to_have_text("Clip");expect(page.locator("#voice")).to_have_text("Dictate")
+   expect(page.locator("#record")).to_be_enabled(timeout=10000);expect(page.locator("#record")).to_have_text("Record a clip");expect(page.locator("#voice")).to_have_text("Dictate text")
    assert page.evaluate("window.fixture.requests")==0
    open_voice_options(page);page.get_by_role("button",name="Start voice recording",exact=True).click();expect(page.locator("#record")).to_have_text("■ Stop")
-   expect(page.locator("#voice-status")).to_contain_text("Recording locally")
+   expect(page.locator("#voice-options")).to_have_attribute("open","");page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Recording locally")
    page.evaluate("window.emitAudio()")
    open_voice_options(page);page.locator("#record").click()
    expect(page.locator("#record-review")).to_be_visible();expect(page.locator("#record-duration")).to_contain_text("0.1s")
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator("#app")).to_have_attribute("data-view","chat")
    page.locator("#review-draft").click();expect(page.locator("#app")).to_have_attribute("data-view","work")
    page.locator("#workspace-voice").click();expect(page.locator("#app")).to_have_attribute("data-view","chat")
-   expect(page.locator("#voice-status")).to_contain_text("Recording locally")
+   expect(page.locator("#voice-options")).to_have_attribute("open","");page.locator("#record").click();expect(page.locator("#voice-status")).to_contain_text("Recording locally")
    page.evaluate("window.emitAudio()");open_voice_options(page);page.locator("#record").click();expect(page.locator("#record-review")).to_be_visible()
    page.locator("#record-cancel").click();expect(page.locator("#record-review")).to_be_hidden()
    assert len([u for u in requests if u.endswith("/api/voice")])==1

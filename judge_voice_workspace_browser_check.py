@@ -17,9 +17,11 @@ with tempfile.TemporaryDirectory() as tmp:
    requests=[];errors=[];page.on("request",lambda r:requests.append(r.url));page.on("pageerror",lambda e:errors.append(str(e)))
    page.add_init_script("""window.confirm=()=>true;window.played=0;Object.defineProperty(window,"speechSynthesis",{value:{cancel(){},getVoices(){return [{localService:true,lang:"en-US"}]},speak(){window.played++}}});window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};window.SpeechRecognition=class{start(){window.fixtureSpeech=this}stop(){this.onend?.()}abort(){this.onend?.()}emit(text,final=true){this.onresult?.({results:[Object.assign([{transcript:text}],{isFinal:final})]})}}""")
    page.goto("http://127.0.0.1:"+str(srv.server_port))
-   expect(page.locator("#sample")).to_be_visible() if w==1280 else expect(page.locator("#voice")).to_be_visible()
+   expect(page.locator("#sample")).to_be_visible() if w==1280 else expect(page.locator("#composer-plus")).to_be_visible()
    def dictate(text,from_work=False):
-    open_voice_options(page);page.locator("#workspace-voice" if from_work else "#voice").click()
+    
+    if from_work:page.locator("#workspace-voice").click()
+    open_voice_options(page);page.locator("#voice").click()
     page.evaluate("""text=>{window.fixtureSpeech.onspeechstart();window.fixtureSpeech.emit(text);window.fixtureSpeech.onspeechend()}""",text)
     open_voice_options(page);page.locator("#voice").click();expect(page.locator("#voice-draft")).to_have_value(text)
    def review_apply():

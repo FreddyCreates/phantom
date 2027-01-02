@@ -8,7 +8,7 @@
  function createHandsfree({pcm,mediaDevices=root.navigator?.mediaDevices,AudioContext=root.AudioContext||root.webkitAudioContext,
    transcribe,sendChat,newId,refresh,canListen,canChat,holdDraft,showDraft,clearDraft,draftMatches,speak,stopSpeech,
    onState=()=>{},onLevel=()=>{},clock=()=>performance.now(),setTimer=setTimeout,clearTimer=clearTimeout,activation=()=>root.navigator?.userActivation?.isActive!==false}={}){
-  let epoch=0,op=null,phase="idle",record=null,remaining=0,pending=null,wholeTimer=null,phaseTimer=null,started=0,frameTimer=null,spoken=false,history=false,replyText=null;
+  let epoch=0,op=null,phase="idle",record=null,remaining=0,pending=null,wholeTimer=null,phaseTimer=null,started=0,frameTimer=null,spoken=false,history=false,replyText=null,reviewText=null;
   const active=()=>op!==null;
   function emit(next,detail=""){phase=next;onState({phase,detail,remaining,active:active()});}
   function clearPhase(){if(phaseTimer!==null)clearTimer(phaseTimer);phaseTimer=null}
@@ -21,7 +21,7 @@
    try{if(r.context?.state!=="closed")void Promise.resolve(r.context?.close()).catch(()=>{})}catch{}
   }
   function stop(reason="Conversation stopped."){
-   const previous=phase,old=record;record=null;epoch++;const was=op;op=null;if(was)was.abort();clearPhase();clearWhole();clearFrame();pending=null;remaining=0;history=false;spoken=false;replyText=null;teardown(old);
+   const previous=phase,old=record;record=null;epoch++;const was=op;op=null;if(was)was.abort();clearPhase();clearWhole();clearFrame();pending=null;remaining=0;history=false;spoken=false;replyText=null;reviewText=null;teardown(old);
    emit("idle",reason);if(previous==="speaking"||previous==="interrupting")stopSpeech?.();return !!was;
   }
   function schedule(fn,ms){clearPhase();phaseTimer=setTimer(fn,ms)}
@@ -72,12 +72,12 @@
     if(!text||bytes(text)>4096||/[\x00-\x08\x0b-\x1f]/.test(text)){stop("No reliable transcript. Nothing sent to chat.");return}
     showDraft(text);if(!fence())return;
     const reason=holdDraft(text);if(reason){stop(reason);return}
-    emit("review","Check the transcript. Chat sends in 3 seconds unless you stop or edit.");
+    reviewText=text;emit("review","Transcript ready. Sends in 3 seconds unless you stop or edit.");
     schedule(()=>{if(valid(id)&&phase==="review")void admit(id,text)},LIMITS.reviewMs);
    }catch(e){if(fence())stop("Transcription unavailable or interrupted. No automatic retry and nothing sent to chat.")}
   }
   async function admit(id,text){
-   if(!valid(id)||phase!=="review")return;clearPhase();
+   if(!valid(id)||phase!=="review"||reviewText!==text)return;clearPhase();reviewText=null;
    if(!draftMatches(text)||!canChat()||holdDraft(text)){stop("Transcript or allowance changed. Review it before sending.");return}
    const requestId=newId();if(!/^[a-f0-9]{32}$/.test(requestId)){stop("Chat identity unavailable. Review and send manually.");return}
    pending=requestId;emit("sending","Sending consented text chat only. Microphone paused.");
@@ -131,8 +131,9 @@
     await beginListen(id);return active();
    }catch(e){if(valid(id))stop(e?.name==="NotAllowedError"||e?.name==="SecurityError"?"Microphone permission denied. Use Safari settings, open in Safari, or type.":e?.name==="NotFoundError"||e?.name==="NotReadableError"?"No usable microphone. Check device access or type.":"Microphone capture unavailable. Try Clip, Safari, or type.");else teardown(r);return false}
   }
+  function sendNow(){if(!active()||phase!=="review"||!reviewText)return false;void admit(epoch,reviewText);return true}
   function finishNow(){if(!active()||phase!=="listening"||!record?.capture||record.voiced<LIMITS.minSpeechMs)return false;void finish(epoch);return true}
-  return Object.freeze({start,stop,active,phase:()=>phase,observe,playbackStatus,interrupt,retrySpeech,skipSpeech,finishNow});
+  return Object.freeze({start,stop,active,phase:()=>phase,observe,playbackStatus,interrupt,retrySpeech,skipSpeech,sendNow,finishNow});
  }
  const api={createHandsfree,LIMITS};if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.PhantomHandsfree=api;
 })(typeof window!=="undefined"?window:globalThis);
