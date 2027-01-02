@@ -77,6 +77,8 @@ class Demo:
                 INSERT INTO judge_work_events(session,kind,state,observed)
                 VALUES(NEW.session,NEW.kind,NEW.state,CAST(strftime('%s','now') AS INTEGER)); END;""")
             for row in d.execute("SELECT session,result FROM runs WHERE kind='research' AND state='running' AND result IS NOT NULL").fetchall():
+                if d.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='judge_realtime_work'").fetchone() and realtime.work_cancelled(d,row["session"],"research"):
+                    d.execute("UPDATE runs SET state='interrupted',result=? WHERE session=? AND kind='research' AND state='running'",(canonical({"message":"Work stopped; no new artifact published."}),row["session"]));continue
                 register=recover_research_register(row["result"])
                 if register:d.execute("UPDATE runs SET state='complete',result=? WHERE session=? AND kind='research' AND state='running'",(canonical(register),row["session"]))
             d.execute("UPDATE runs SET state='interrupted' WHERE state IN ('pending','running')")
@@ -159,6 +161,12 @@ class Demo:
             chat=self.chat.state(d,sid)
             voice=self.voice.state(d,sid)
             realtime_state=self.realtime.availability(d,sid)
+            live=realtime.running_session(d,sid);linked=realtime.work_record(d,sid)
+            work_scope={"thread_id":live["thread_id"] if live else None,"build":False,"research":False,"status":realtime.work_status(d,sid)}
+            if live and not linked and not d.execute("SELECT 1 FROM runs WHERE session=? AND state IN ('pending','running')",(sid,)).fetchone():
+                work_scope["build"]=bool(self.chat.model and not d.execute("SELECT 1 FROM runs WHERE session=? AND kind='build'",(sid,)).fetchone() and d.execute("SELECT count(*) FROM runs WHERE kind='build'").fetchone()[0]<MAX_BUILD and not self.chat.admission_error(d,sid,RESERVE,parallel_voice_id=live["id"]))
+                work_scope["research"]=bool(not d.execute("SELECT 1 FROM runs WHERE session=? AND kind='research'",(sid,)).fetchone() and d.execute("SELECT count(*) FROM runs WHERE kind IN ('research','web')").fetchone()[0]<MAX_RESEARCH)
+            realtime_state["realtime_work"]=work_scope
             lanes=self.lane_availability(d,sid,chat,voice)
             build_available=lanes["build"]["available"]
             timeline=[{"kind":r["kind"],"item":r["item"]} for r in d.execute("SELECT kind,item FROM judge_timeline WHERE session=? AND (kind='chat' OR item IN ('research','web','build','browser')) ORDER BY seq",(sid,))]
@@ -206,9 +214,10 @@ class Demo:
                 if report.get('packet_sha256')!=packet['sha256']:raise ValueError("Evidence packet mismatch")
             return artifact_bytes(report,kind)
         except (ValueError,TypeError,KeyError):raise Rejected("Saved research artifact integrity mismatch.",409) from None
-    def submit(self,sid,kind,brief=None,multipage=False,thread_id="main",question=None):
+    def submit(self,sid,kind,brief=None,multipage=False,thread_id="main",question=None,voice_work=False):
         if type(multipage) is not bool or multipage and (kind!="build" or brief is None):raise Rejected("Multipage build requires a reviewed description.")
         described=brief is not None
+        if type(voice_work) is not bool or voice_work and (not described or kind not in ("build","research")):raise Rejected("Reviewed voice work supports a static project or scholarly research only.")
         if described:
             if kind=="web":
                 try:public_web.source(brief);question=public_web.reviewed_question(question,brief)
@@ -229,7 +238,15 @@ class Demo:
         with self.db() as d:
             d.execute("BEGIN IMMEDIATE")
             require_thread(d,sid,thread_id)
+            live=realtime.running_session(d,sid);linked=realtime.work_record(d,sid);fingerprint=realtime.work_fingerprint(kind,brief,multipage) if voice_work else None
+            if voice_work and linked:
+                if linked["thread_id"]==thread_id and linked["kind"]==kind and linked["fingerprint"]==fingerprint:return
+                raise Rejected("One reviewed work item per live voice session.",409)
+            if voice_work and (not live or live["thread_id"]!=thread_id):raise Rejected("Live voice must be running in this exact conversation.",409)
+            if voice_work and d.execute("SELECT 1 FROM runs WHERE session=? AND state IN ('pending','running')",(sid,)).fetchone():raise Rejected("Existing work is already running.",409)
+            if live and not voice_work and not d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():raise Rejected("Review and submit the work from the live voice workspace.",409)
             if d.execute("SELECT 1 FROM runs WHERE session=? AND kind=?",(sid,kind)).fetchone():
+                if voice_work:raise Rejected("That workload already exists. Open saved work.",409)
                 if work_thread(d,sid,kind)!=thread_id:raise Rejected("This guest already has that workload in another conversation. Open it in Workspace.",409)
                 if kind=="web":
                     prior=d.execute("SELECT source_id,question FROM web_requests WHERE session=?",(sid,)).fetchone()
@@ -246,8 +263,9 @@ class Demo:
                 return
             count=d.execute("SELECT count(*) FROM runs WHERE kind IN ('research','web')").fetchone()[0] if kind in ("research","web") else d.execute("SELECT count(*) FROM runs WHERE kind=?",(kind,)).fetchone()[0]
             if count>=({"research":MAX_RESEARCH,"web":MAX_RESEARCH,"build":MAX_BUILD,"browser":MAX_BROWSER}[kind]):raise Rejected("Global demo request budget reached.",429)
-            if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid,brief if described else BUILD_PROMPT,described,multipage)
+            if kind=="build" and self.chat.model:self.chat.reserve_build(d,sid,brief if described else BUILD_PROMPT,described,multipage,parallel_voice_id=live["id"] if voice_work else None)
             d.execute("INSERT INTO runs VALUES(?,?,?,NULL)",(sid,kind,"pending"));map_work(d,sid,kind,thread_id)
+            if voice_work:d.execute("INSERT INTO judge_realtime_work(session,admission_id,thread_id,kind,fingerprint) VALUES(?,?,?,?,?)",(sid,live["id"],thread_id,kind,fingerprint))
             if kind=="web":d.execute("INSERT INTO web_requests(session,source_id,question) VALUES(?,?,?)",(sid,brief,question))
             if kind=="research":d.execute("INSERT INTO research_requests VALUES(?,?,?)",(sid,brief if described else QUERY,"described" if described else "fixed"))
         threading.Thread(target=self.run,args=(sid,kind),daemon=True).start()
@@ -281,6 +299,7 @@ class Demo:
                     checkpoint=canonical({"_checkpoint":"source-register/v1","register":result})
                     if not recover_research_register(checkpoint):raise ValueError("Invalid research checkpoint")
                     with self.db() as d:
+                        if realtime.work_cancelled(d,sid,"research"):raise ValueError("Research publication stopped")
                         if d.execute("UPDATE runs SET result=? WHERE session=? AND kind='research' AND state='running'",(checkpoint,sid)).rowcount!=1:raise ValueError("Research admission lost")
                     # Enrich only the exact already-retrieved evidence. A failure does not erase the source register.
                     try:
@@ -309,7 +328,10 @@ class Demo:
                     with self.db() as d:row=d.execute("SELECT result FROM runs WHERE session=? AND kind='research' AND state='running'",(sid,)).fetchone()
                     register=recover_research_register(row["result"]) if row and row["result"] else None
                     if register:state="complete";result=register
-            with self.db() as d:d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind=? AND state='running'",(state,canonical(result),sid,kind))
+            with self.db() as d:
+                d.execute("BEGIN IMMEDIATE")
+                if realtime.work_cancelled(d,sid,kind):state="interrupted";result={"message":"Work stopped; no new artifact published."}
+                d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind=? AND state='running'",(state,canonical(result),sid,kind))
 
 def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_window=None,reviewed_realtime_origin=None):
     # The proxy contract must be verified before public activation. No forwarding
@@ -467,6 +489,16 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                 if self.path=="/api/realtime-ticket":
                     if not reviewed_realtime_origin:raise Rejected("Public live voice is not configured.",503)
                     sid=self.sid();return self.send(200,demo.realtime.issue_ticket(sid,self.read_json(self.body_size(512))))
+                if self.path in ("/api/voice-work","/api/voice-work/stop"):
+                    sid=self.sid();body=self.read_json(self.body_size(10000))
+                    if self.path.endswith("/stop"):
+                        if not isinstance(body,dict) or set(body)!={"kind","thread_id","consent"} or body["consent"] is not True:raise Rejected("Review the exact work stop request.")
+                        with demo.db() as d:
+                            d.execute("BEGIN IMMEDIATE");result=realtime.cancel_work(d,sid,body["thread_id"],body["kind"])
+                        return self.send(200,result)
+                    if not isinstance(body,dict) or set(body)-{"mode"}!={"kind","thread_id","brief","consent"} or body["consent"] is not True or body["kind"] not in ("build","research") or ("mode" in body and (body["kind"]!="build" or body["mode"]!="multipage")):raise Rejected("Review a static project or scholarly topic in this conversation.")
+                    demo.submit(sid,body["kind"],body["brief"],multipage=body.get("mode")=="multipage",thread_id=body["thread_id"],voice_work=True)
+                    return self.send(202,{"ok":True})
                 if self.path=="/api/images":
                     size=self.body_size(images.MAX_BYTES);sid=self.sid()
                     if self.headers.get_all("X-Phantom-Image-Consent")!=["yes"]:raise Rejected("Confirm saving the selected image.")

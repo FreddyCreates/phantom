@@ -355,7 +355,7 @@ class ChatLedger:
         q=self.quota(d,sid);n,spent=self.count(d)
         return reservable(q["model_admissions_remaining"],q["model_hold_remaining_micro_usd"],
                           MAX_ADMISSIONS-n,CAP-spent,reserve)
-    def admission_error(self,d,sid,reserve,*,require_session=True):
+    def admission_error(self,d,sid,reserve,*,require_session=True,parallel_voice_id=None):
         # All mutation callers hold the SAME write transaction as the reservation.
         if type(reserve) is not int or reserve<=0:return ("Invalid model reservation.",400)
         if require_session and not d.execute("SELECT 1 FROM sessions WHERE id=?",(sid,)).fetchone():
@@ -365,14 +365,21 @@ class ChatLedger:
         quota=self.quota(d,sid)
         if quota["model_admissions_remaining"]<1 or quota["model_hold_remaining_micro_usd"]<reserve:
             return ("Guest shared judge budget or admission share reached." if self.fair_policy else "Guest model allowance reached.",429)
-        if quota["model_in_flight"]:return ("One model workload per guest at a time. Review it before another request.",409)
+        if parallel_voice_id is not None:
+            # Only the exact separately reviewed static-build lane can share a
+            # guest with one running live voice admission. No general override.
+            active=own_model_usage(d,sid,committed=self.fair_policy is not None)[2]
+            voice=realtime.running_session(d,sid)
+            if active!=1 or not voice or voice["id"]!=parallel_voice_id:
+                return ("Live voice work scope is no longer available.",409)
+        elif quota["model_in_flight"]:return ("One model workload per guest at a time. Review it before another request.",409)
         if global_model_inflight(d)>=MAX_IN_FLIGHT_MODELS:
             return ("Model queue is temporarily full. Refresh manually later.",429)
         n,spent=self.count(d)
         if n>=MAX_ADMISSIONS or spent+reserve>CAP:return ("Demo model budget reached.",429)
         return None
-    def require_admission(self,d,sid,reserve):
-        denied=self.admission_error(d,sid,reserve)
+    def require_admission(self,d,sid,reserve,*,parallel_voice_id=None):
+        denied=self.admission_error(d,sid,reserve,parallel_voice_id=parallel_voice_id)
         if denied:raise ChatRejected(*denied)
     def model_available(self,d,sid,reserve=None):
         return self.admission_error(d,sid,self.chat_reserve if reserve is None else reserve,require_session=bool(sid)) is None
@@ -475,12 +482,12 @@ class ChatLedger:
             d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'chat')",(sid,ident,SYNTHESIS_PROMPT,canonical(messages),RESERVE,int(time.time())))
             map_turn(d,sid,ident,work_thread(d,sid,"research"))
         return ident,True
-    def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False,multipage=False):
+    def reserve_build(self,d,sid,prompt=BUILD_PROMPT,described=False,multipage=False,*,parallel_voice_id=None):
         # Caller holds the same BEGIN IMMEDIATE as the fixed runs admission.
         # A build is one additional charge in the same ledger, not a chat turn.
         if not self.model:raise ChatRejected("Build model unavailable.",503)
         if d.execute("SELECT blocked FROM judge_chat_gate WHERE id=1").fetchone()[0]:raise ChatRejected("Model service paused.",503)
-        self.require_admission(d,sid,RESERVE)
+        self.require_admission(d,sid,RESERVE,parallel_voice_id=parallel_voice_id)
         messages=[{"role":"developer","content":SITE_DEVELOPER if described and multipage else DESIGN_DEVELOPER if described else BUILD_DEVELOPER},{"role":"user","content":prompt}]
         d.execute("INSERT INTO judge_chat_turns(session,request_id,prompt,include_history,messages,state,reserve,created,kind) VALUES(?,?,?,0,?,'pending',?,?,'build')",(sid,BUILD_ID,prompt,canonical(messages),RESERVE,int(time.time())))
     def run(self,sid,request_id):
@@ -567,10 +574,13 @@ class ChatLedger:
                     else:answer=None
                 with self.db() as d:
                     d.execute("BEGIN IMMEDIATE")
+                    cancelled=build and realtime.work_cancelled(d,sid,"build")
+                    if cancelled:
+                        status="unavailable";answer=None;error="Work stopped; verified provider receipt retained.";artifact={"message":error,"receipt":receipt}
                     changed=d.execute("UPDATE judge_chat_turns SET state=?,settled=?,answer=?,receipt=?,error=?,task_plan=? WHERE session=? AND request_id=? AND state='running'",(status,cost,answer,canonical(receipt),error,task_plan,sid,request_id)).rowcount
                     if changed!=1:raise Uncertain("Ledger reservation lost")
                     if build:
-                        finished=d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind='build' AND state='running'",(status,canonical(artifact),sid)).rowcount
+                        finished=d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind='build' AND state='running'",("interrupted" if cancelled else status,canonical(artifact),sid)).rowcount
                         if finished!=1:raise Uncertain("Build artifact admission lost")
                     if synthesis and status=="complete":
                         current,current_packet=self.retained_synthesis(d,sid)

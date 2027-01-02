@@ -16,7 +16,7 @@ from project_artifact import canonical
 ORIGIN='https://voice.example.test'; HOST='voice.example.test'; BRIEF='Build a static website for a fictional garden studio with landscape concepts.'
 class PublicRealtime(unittest.TestCase):
  def test_tls_proxy_replay_scope_and_reviewed_work(self):
-  received=[];provider_open=threading.Event();provider_closed=threading.Event();provider_calls=[]
+  received=[];provider_open=threading.Event();provider_closed=threading.Event();provider_calls=[];build_started=threading.Event();build_release=threading.Event();work_context=[]
   def upstream(ws):
    try:
     received.append(json.loads(ws.recv(timeout=4)));provider_open.set();ws.send(provider_event('session.created'))
@@ -28,7 +28,14 @@ class PublicRealtime(unittest.TestCase):
     ws.send(provider_event('input_audio_buffer.speech_started'));ws.send(provider_event('response.output_audio.delta',delta=base64.b64encode(bytes(480)).decode()))
     ws.send(provider_event('conversation.item.input_audio_transcription.completed',transcript=BRIEF));ws.send(provider_event('conversation.delegation.created',delegation_id='fixture'))
     received.append(json.loads(ws.recv(timeout=4)));received.append(json.loads(ws.recv(timeout=4)))
-    try:ws.recv(timeout=3)
+    try:
+     while True:
+      incoming=json.loads(ws.recv(timeout=8));message=incoming['message']
+      if incoming['type']=='conversation.item.create' and message['item']['role']=='developer':work_context.append(message['item']['content'][0]['text'])
+      elif incoming['type']=='input_audio_buffer.append':
+       ws.send(provider_event('input_audio_buffer.speech_started'));ws.send(provider_event('conversation.item.input_audio_transcription.completed',transcript='Can we keep talking?'))
+       ws.send(provider_event('response.created'));ws.send(provider_event('response.output_audio.delta',delta=base64.b64encode(bytes(480)).decode()))
+       ws.send(provider_event('response.output_audio_transcript.done',transcript='Yes, keep talking.'));ws.send(provider_event('response.done',status='completed'))
     except Exception:pass
    finally:provider_closed.set()
   with tempfile.TemporaryDirectory() as tmp,ws_serve(upstream,'127.0.0.1',0,ping_interval=None) as provider:
@@ -41,9 +48,10 @@ class PublicRealtime(unittest.TestCase):
    subprocess.run(['openssl','req','-x509','-nodes','-newkey','rsa:2048','-days','1','-subj','/CN='+HOST,'-addext','subjectAltName=DNS:'+HOST,'-keyout',str(key),'-out',str(cert)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(cert,key);client=ssl.create_default_context(cafile=str(cert))
    builds=[]
-   def model(messages):builds.append(messages);return validate_response(raw(canonical(AST)))
+   def model(messages):
+    builds.append(messages);build_started.set();build_release.wait(8);return validate_response(raw(canonical(AST)))
    demo=Demo(root/'judge.db',chat_model=model,realtime_adapter=Adapter(),fair_shares=4)
-   a,b=demo.session(),demo.session()
+   self.assertEqual(demo.chat.chat_reserve,62210);a,b=demo.session(),demo.session()
    with demo.db() as d:tid=create_thread(d,a)
    # A public relay never comes on merely because an adapter has been configured.
    with self.assertRaises(ValueError):server(demo,0,secure=True,public_origin=ORIGIN)
@@ -115,6 +123,7 @@ class PublicRealtime(unittest.TestCase):
      start(conn,ticket);self.assertEqual(json.loads(conn.recv(timeout=4))['type'],'ready');self.assertTrue(provider_open.wait(2))
      # Simultaneous work or replay cannot open another paid workload.
      self.assertEqual(request('/api/build',{'description':BRIEF,'consent':True,'thread_id':tid})[0],409)
+     self.assertEqual(request('/api/chat',{'request_id':'a'*32,'text':'A separate chat call','consent':True,'include_history':False,'thread_id':tid})[0],409)
      with ws(a) as replay:
       start(replay,ticket);self.assertEqual(json.loads(replay.recv(timeout=4))['type'],'error')
      self.assertEqual(len(provider_calls),1)
@@ -124,22 +133,36 @@ class PublicRealtime(unittest.TestCase):
       if e['type']=='proposal':break
      self.assertEqual(events[-1]['text'],BRIEF);self.assertEqual(sum(e['type']=='audio' for e in events),1);self.assertTrue(any(e['type']=='interrupt' for e in events))
      self.assertEqual(demo.state(a)['runs'],{}) # speech never executes a tool
+     review={'kind':'build','brief':BRIEF,'consent':True,'thread_id':tid}
+     self.assertEqual(request('/api/voice-work',dict(review,thread_id='main'))[0],409)
+     self.assertEqual(request('/api/voice-work',dict(review,consent=False))[0],400)
+     self.assertEqual(request('/api/voice-work',review)[0],202);self.assertTrue(build_started.wait(4))
+     self.assertEqual(request('/api/voice-work',review)[0],202) # exact replay, no duplicate
+     self.assertEqual(request('/api/voice-work',dict(review,brief='A different project'))[0],409)
+     self.assertEqual(request('/api/voice-work',dict(review,kind='research',brief='Urban trees'))[0],409)
+     self.assertEqual(request('/api/research',{'topic':'Urban trees','consent':True,'thread_id':tid})[0],409)
+     conn.send(json.dumps({'type':'audio','pcm':base64.b64encode(bytes(FRAME_BYTES)).decode()}));continued=[]
+     while True:
+      e=json.loads(conn.recv(timeout=5));continued.append(e)
+      if e['type']=='saved':break
+     self.assertTrue(any(e['type']=='assistant_final' and e['text']=='Yes, keep talking.' for e in continued));self.assertEqual(demo.state(a)['runs']['build']['state'],'running');self.assertFalse(provider_closed.is_set())
+     while not any(e['type']=='work' and e['work']['state']=='running' for e in continued):continued.append(json.loads(conn.recv(timeout=5)))
+     for _ in range(100):
+      if any('running' in x for x in work_context):break
+      time.sleep(.01)
+     self.assertTrue(any('running' in x for x in work_context))
+     build_release.set()
+     while True:
+      e=json.loads(conn.recv(timeout=5))
+      if e['type']=='work' and e['work']['state']=='complete':break
+     self.assertFalse(provider_closed.is_set());run=demo.state(a)['runs']['build'];self.assertEqual(run['state'],'complete');self.assertEqual(builds[0][1]['content'],BRIEF);self.assertEqual(len(builds),1)
+     self.assertTrue(any('running' in x or 'queued' in x for x in work_context))
      conn.send(json.dumps({'type':'stop'}))
     self.assertTrue(provider_closed.wait(5))
-    for _ in range(50):
-     with demo.db() as d:
-      if d.execute("SELECT state FROM judge_realtime_admissions").fetchone()[0]!='running':break
-     time.sleep(.02)
-    self.assertEqual(request('/api/build',{'description':BRIEF,'consent':True,'thread_id':tid})[0],202)
-    for _ in range(100):
-     run=demo.state(a)['runs'].get('build',{})
-     if run.get('state')=='complete':break
-     time.sleep(.02)
-    self.assertEqual(run['state'],'complete');self.assertEqual(builds[0][1]['content'],BRIEF)
     status,_,zipped=request('/api/build.zip');self.assertEqual(status,200)
     with zipfile.ZipFile(io.BytesIO(zipped)) as archive:self.assertIn('index.html',archive.namelist());self.assertIn(b'Garden Studio',archive.read('index.html'))
     status,_,_=request('/api/build.zip',sid=b);self.assertEqual(status,404)
     reopened=json.loads(request('/api/state')[2]);self.assertEqual(reopened['chat_turns'][0]['thread_id'],tid);self.assertEqual(reopened['chat_turns'][0]['answer'],'Hello!');self.assertEqual(reopened['runs']['build']['state'],'complete')
-    with demo.db() as d:self.assertEqual(demo.chat.count(d),(2,20000+2521));self.assertEqual(d.execute('SELECT count(*) FROM judge_realtime_tickets').fetchone()[0],0)
-   finally:loop.call_soon_threadsafe(loop.stop);proxy_thread.join(4);app.shutdown();app.server_close()
+    with demo.db() as d:self.assertEqual(demo.chat.count(d),(2,20000+2521));self.assertEqual(d.execute('SELECT count(*) FROM judge_realtime_tickets').fetchone()[0],0);self.assertEqual(d.execute('SELECT count(*) FROM judge_realtime_work').fetchone()[0],1)
+   finally:build_release.set();loop.call_soon_threadsafe(loop.stop);proxy_thread.join(4);app.shutdown();app.server_close()
 if __name__=='__main__':unittest.main()

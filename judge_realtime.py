@@ -21,6 +21,9 @@ def install(d):
        PRIMARY KEY(session,id),FOREIGN KEY(session) REFERENCES sessions(id));
        CREATE TABLE IF NOT EXISTS judge_realtime_tickets(
        session TEXT PRIMARY KEY REFERENCES sessions(id),digest TEXT NOT NULL,thread_id TEXT NOT NULL,history INTEGER NOT NULL,history_scope TEXT,expires INTEGER NOT NULL);
+       CREATE TABLE IF NOT EXISTS judge_realtime_work(
+       session TEXT PRIMARY KEY REFERENCES sessions(id),admission_id TEXT NOT NULL,thread_id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('build','research')),fingerprint TEXT NOT NULL,cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)),
+       FOREIGN KEY(session,admission_id) REFERENCES judge_realtime_admissions(session,id));
        CREATE TABLE IF NOT EXISTS judge_realtime_turns(
        session TEXT NOT NULL,request_id TEXT NOT NULL,thread_id TEXT NOT NULL,admission_id TEXT NOT NULL,prompt TEXT NOT NULL,answer TEXT NOT NULL,
        PRIMARY KEY(session,request_id),FOREIGN KEY(session,admission_id) REFERENCES judge_realtime_admissions(session,id));
@@ -58,6 +61,41 @@ class RealtimeAdapter:
         ws=connect(URL,logger=logger,proxy=None,compression=None,open_timeout=min(5,timeout),close_timeout=1,max_size=100000,max_queue=8,ping_interval=None)
         try:ws.send(json.dumps(handshake(self._key,sid,history),separators=(",",":")));return ws
         except BaseException:ws.close();raise
+def running_session(d,sid):
+    return d.execute("SELECT id,thread_id FROM judge_realtime_admissions WHERE session=? AND state='running'",(sid,)).fetchone()
+def work_record(d,sid):
+    return d.execute("SELECT admission_id,thread_id,kind,fingerprint,cancel_requested FROM judge_realtime_work WHERE session=?",(sid,)).fetchone()
+def work_fingerprint(kind,brief,multipage):
+    return hashlib.sha256(json.dumps([kind,brief,multipage],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+def work_cancelled(d,sid,kind):
+    row=work_record(d,sid)
+    return bool(row and row["kind"]==kind and row["cancel_requested"])
+def work_status(d,sid,admission=None):
+    row=work_record(d,sid)
+    if not row or admission is not None and row["admission_id"]!=admission:return None
+    run=d.execute("SELECT state FROM runs WHERE session=? AND kind=?",(sid,row["kind"])).fetchone()
+    if not run:return None
+    return {"thread_id":row["thread_id"],"kind":row["kind"],"state":run["state"],"cancel_requested":bool(row["cancel_requested"])}
+def cancel_work(d,sid,thread,kind):
+    from judge_muse import ChatRejected
+    require_thread(d,sid,thread)
+    row=work_record(d,sid)
+    if not row or row["thread_id"]!=thread or row["kind"]!=kind:raise ChatRejected("Reviewed voice work unavailable.",404)
+    status=work_status(d,sid)
+    if status["state"] not in ("pending","running"):return status
+    d.execute("UPDATE judge_realtime_work SET cancel_requested=1 WHERE session=?",(sid,))
+    # A queued job can be fenced before provider dispatch. A running request
+    # retains its active ledger slot/reserve until actual completion or failure.
+    changed=d.execute("UPDATE runs SET state='interrupted',result=? WHERE session=? AND kind=? AND state='pending'",(json.dumps({"message":"Work stopped before dispatch. No replay."}),sid,kind)).rowcount
+    if changed and kind=="build":d.execute("UPDATE judge_chat_turns SET state='uncertain',error='Work stopped before dispatch; not replayed.' WHERE session=? AND kind='build' AND state='pending'",(sid,))
+    return work_status(d,sid)
+def work_notice(status):
+    name="Static project" if status["kind"]=="build" else "Scholarly research"
+    state=status["state"]
+    if state in ("pending","running") and status["cancel_requested"]:return name+" stop requested. An already dispatched service may still finish; no new artifact will be published."
+    if state=="complete":return name+" completed; the actual saved artifact is available in this conversation's Workspace."
+    if state in ("interrupted","unavailable"):return name+" did not complete; no new artifact is available."
+    return name+" is "+("queued" if state=="pending" else "running")+" in the existing Workspace."
 class Ledger:
     def __init__(self,demo,adapter=None,seconds=DEFAULT_SECONDS):
         self.demo=demo;self.adapter=adapter;self.seconds=seconds;self.reserve=policy_reserve(seconds)
@@ -92,6 +130,7 @@ class Ledger:
             if history and marker!=history_scope(sid,thread):raise ChatRejected("Review history for this conversation.",403)
             if d.execute("SELECT 1 FROM judge_realtime_admissions WHERE session=?",(sid,)).fetchone():raise ChatRejected("Live voice review allowance reached.",429)
             if d.execute("SELECT 1 FROM judge_realtime_admissions WHERE state='running'").fetchone():raise ChatRejected("Live voice busy.",429)
+            if d.execute("SELECT 1 FROM runs WHERE session=? AND state IN ('pending','running')",(sid,)).fetchone():raise ChatRejected("Existing work is already running. Start voice after completion.",409)
             self.demo.chat.require_admission(d,sid,self.reserve)
             ident=secrets.token_hex(16)
             d.execute("INSERT INTO judge_realtime_admissions VALUES(?,?,?,'running',?,?,?)",(sid,ident,thread,self.reserve,self.seconds,int(time.time())))
@@ -168,6 +207,7 @@ def serve(handler,ledger,sid,require_ticket=False):
             first=exact_json(upstream.recv(timeout=min(5,max(.1,deadline-time.monotonic()))))
             if first.get("type")!="session.created" or first.get("message",{}).get("type")!="session.created":raise ValueError("Realtime provider did not admit the session.")
             device.send(json.dumps({"type":"ready","seconds":ledger.seconds}))
+            last_work=None;next_work_poll=0
             frames=0;user_partial="";prompt="";answer="";interrupted=True;delegated=set();pending_delegation=None;turns=0;answer_final=False;answer_complete=False
             def send_event(kind,**data):device.send(json.dumps({"type":kind,**data},ensure_ascii=False))
             def propose():
@@ -177,7 +217,7 @@ def serve(handler,ledger,sid,require_ticket=False):
                 send_event("proposal",text=prompt)
                 # No backend action. The user can stop voice and submit the exact
                 # transcript through the existing composer; speak only this fact.
-                upstream.send(provider_event("conversation.item.create",item={"type":"commentary","role":"delegation_output","delegation_id":did,"content":[{"type":"input_text","text":"The spoken request is available as a draft in Phantom. No work has started. Review and submit the draft to use the existing workspace tools."}]}))
+                upstream.send(provider_event("conversation.item.create",item={"type":"commentary","role":"delegation_output","delegation_id":did,"content":[{"type":"input_text","text":"The spoken request is available as a draft in Phantom. No work has started. Review and submit the draft to use the existing workspace tools. You can keep talking while reviewed work runs."}]}))
                 upstream.send(provider_event("response.create"))
             def save_ready():
                 nonlocal prompt,answer,turns,answer_final,answer_complete
@@ -186,6 +226,16 @@ def serve(handler,ledger,sid,require_ticket=False):
                     if rid:send_event("saved",request_id=rid);turns+=1
                     prompt="";answer="";answer_final=False;answer_complete=False
             while time.monotonic()<deadline and not expired.is_set():
+                if time.monotonic()>=next_work_poll:
+                    next_work_poll=time.monotonic()+.5
+                    with ledger.demo.db() as d:status=work_status(d,sid,ident)
+                    if status and status!=last_work:
+                        last_work=status
+                        send_event("work",work=status)
+                        # Fixed infrastructure status only, never retrieved content or
+                        # user text as a developer instruction. No response.create:
+                        # conversation and interruption continue on their own terms.
+                        upstream.send(provider_event("conversation.item.create",item={"type":"instruction","role":"developer","content":[{"type":"input_text","text":work_notice(status)}]}))
                 try:raw=device.recv(timeout=.015)
                 except TimeoutError:raw=None
                 if raw is not None:

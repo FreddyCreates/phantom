@@ -1,5 +1,7 @@
 # Public realtime voice transport — private source review
 
+**Historical transport review:** the subsequent [parallel voice/work review](PARALLEL-VOICE-WORK-REVIEW.md) replaces the earlier close-before-work rule with one separately reviewed same-chat job while voice remains connected. Actual hosted activation is still unverified.
+
 Base: public Phantom `039627fd2aed6fa8d854a92c49c75449d03e588b`; source content checked against the existing release manifest (175 declared hashes). The existing ASR/text/playback APIs remain intact. Primary Voice is exclusively the full-duplex relay: unavailable is reported clearly when it is not configured, and device dictation/text playback remain separate; the old clip/turn-based composite is not silently started. This candidate is not deployed and does not certify physical microphone or live provider behavior.
 
 ## Transport and authority

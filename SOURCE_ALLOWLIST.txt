@@ -19,6 +19,7 @@ LIVE-RELEASE-20270101.md
 MULTIPAGE-SITES.md
 NATURAL-PROJECT-WORKFLOW-REVIEW.md
 NATURAL-SOURCE-VOICE-REVIEW.md
+PARALLEL-VOICE-WORK-REVIEW.md
 PHANTOM_LANGUAGES.md
 PHANTOM_PERSONA.md
 POCKET-VOICE-LICENSE.txt
@@ -156,6 +157,7 @@ test_judge_natural_project_workflow.py
 test_judge_natural_source.py
 test_judge_node_preview.py
 test_judge_notes_browser.py
+test_judge_parallel_voice_work.py
 test_judge_persona.py
 test_judge_primary_evidence.py
 test_judge_project_revisions.py
