@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
    for scenario in ('loop','edit','cancel-asr','cancel-chat','work-draft','workspace-voice','stop-review'):
     page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width==390,has_touch=width==390);page.add_init_script(INIT);errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append((r.method,r.url)))
     page.route('**/*',lambda r:r.continue_() if r.request.url==base or r.request.url.startswith(base+'/') else r.abort())
-    page.goto(base);expect(page.locator('#handsfree-toggle')).to_be_enabled();assert page.evaluate('fixture.tracks.length')==0
+    page.goto(base);expect(page.locator('#realtime-toggle')).to_be_enabled();expect(page.locator('#realtime-toggle')).to_have_attribute('aria-label','Start turn-based voice chat');assert page.evaluate('fixture.tracks.length')==0
     def tap(sel):
       target=page.locator(sel);target.tap() if width==390 else target.click()
     def begin(history=False):
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if width==390:tap('#header-workspace')
         else:tap('#workspace-home')
         tap('#workspace-voice');expect(page.locator('#app')).to_have_attribute('data-view','chat')
-      else:tap('#handsfree-toggle')
+      else:tap('#realtime-toggle')
       expect(page.locator('#handsfree-dialog')).to_be_visible();expect(page.locator('#handsfree-start')).to_be_disabled();assert page.evaluate('fixture.tracks.length')==0
       page.locator('#handsfree-audio-consent').check();expect(page.locator('#handsfree-start')).to_be_disabled();page.locator('#handsfree-chat-consent').check()
       if history:page.locator('#handsfree-history-consent').check()
