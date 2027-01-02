@@ -9,6 +9,7 @@ MAX_TEXT=5500
 DEFAULT_SECONDS=45
 MAX_POLICY_SECONDS=180
 MIN_POLICY_SECONDS=30
+TICKET_TTL=25
 MAX_TURNS=240
 def policy_reserve(seconds):
     if type(seconds) is not int or not MIN_POLICY_SECONDS<=seconds<=MAX_POLICY_SECONDS:raise ValueError("Review a voice session duration policy (30–180 seconds).")
@@ -18,10 +19,13 @@ def install(d):
     d.executescript("""CREATE TABLE IF NOT EXISTS judge_realtime_admissions(
        session TEXT NOT NULL,id TEXT NOT NULL,thread_id TEXT NOT NULL,state TEXT NOT NULL,reserve INTEGER NOT NULL CHECK(reserve>0),seconds INTEGER NOT NULL,created INTEGER NOT NULL,
        PRIMARY KEY(session,id),FOREIGN KEY(session) REFERENCES sessions(id));
+       CREATE TABLE IF NOT EXISTS judge_realtime_tickets(
+       session TEXT PRIMARY KEY REFERENCES sessions(id),digest TEXT NOT NULL,thread_id TEXT NOT NULL,history INTEGER NOT NULL,history_scope TEXT,expires INTEGER NOT NULL);
        CREATE TABLE IF NOT EXISTS judge_realtime_turns(
        session TEXT NOT NULL,request_id TEXT NOT NULL,thread_id TEXT NOT NULL,admission_id TEXT NOT NULL,prompt TEXT NOT NULL,answer TEXT NOT NULL,
        PRIMARY KEY(session,request_id),FOREIGN KEY(session,admission_id) REFERENCES judge_realtime_admissions(session,id));
        """)
+    d.execute("DELETE FROM judge_realtime_tickets")
     d.execute("UPDATE judge_realtime_admissions SET state='uncertain' WHERE state='running'")
 def text(value,maximum=MAX_TEXT):
     return isinstance(value,str) and bool(value.strip()) and len(value.encode("utf-8"))<=maximum and not any(ord(c)<32 and c not in "\n\t" for c in value)
@@ -60,6 +64,26 @@ class Ledger:
     def availability(self,d,sid=None):
         available=bool(self.adapter) and (not sid or not d.execute("SELECT 1 FROM judge_realtime_admissions WHERE session=?",(sid,)).fetchone()) and not d.execute("SELECT 1 FROM judge_realtime_admissions WHERE state='running'").fetchone() and self.demo.chat.model_available(d,sid,self.reserve)
         return {"realtime_enabled":bool(self.adapter),"realtime_available":bool(available),"realtime_policy_seconds":self.seconds}
+    def issue_ticket(self,sid,body):
+        from judge_muse import ChatRejected
+        if not self.adapter:raise ChatRejected("Live voice is not configured.",503)
+        if not isinstance(body,dict) or set(body)!={"consent","thread_id","history","history_scope"} or body["consent"] is not True or type(body["history"]) is not bool:raise ChatRejected("Explicit live microphone consent required.",400)
+        thread,history,marker=body["thread_id"],body["history"],body["history_scope"]
+        with self.demo.db() as d:
+            d.execute("BEGIN IMMEDIATE");require_thread(d,sid,thread)
+            if (history and marker!=history_scope(sid,thread)) or (not history and marker is not None):raise ChatRejected("Review history for this conversation.",403)
+            if not self.availability(d,sid)["realtime_available"]:raise ChatRejected("Live voice capacity unavailable.",429)
+            token=secrets.token_hex(32);digest=hashlib.sha256(token.encode()).hexdigest()
+            d.execute("INSERT OR REPLACE INTO judge_realtime_tickets VALUES(?,?,?,?,?,?)",(sid,digest,thread,int(history),marker,int(time.time())+TICKET_TTL))
+        return {"ticket":token,"expires_in":TICKET_TTL}
+    def consume_ticket(self,sid,thread,history,marker,token):
+        from judge_muse import ChatRejected
+        if not isinstance(token,str) or not re.fullmatch(r"[a-f0-9]{64}",token):raise ChatRejected("Live voice ticket unavailable.",403)
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        with self.demo.db() as d:
+            d.execute("BEGIN IMMEDIATE");require_thread(d,sid,thread)
+            used=d.execute("DELETE FROM judge_realtime_tickets WHERE session=? AND digest=? AND thread_id=? AND history=? AND history_scope IS ? AND expires>?",(sid,digest,thread,int(history),marker,int(time.time())))
+            if used.rowcount!=1:raise ChatRejected("Live voice ticket expired or already used.",403)
     def admit(self,sid,thread,history,marker):
         from judge_muse import ChatRejected
         if not self.adapter:raise ChatRejected("Live voice is not configured.",503)
@@ -106,7 +130,7 @@ def stop_socket(ws):
     if ws:
         try:ws.socket.shutdown(socket.SHUT_RDWR)
         except (AttributeError,OSError):pass
-def serve(handler,ledger,sid):
+def serve(handler,ledger,sid,require_ticket=False):
     """Use installed websockets protocol/connection framing, not hand-written RFC6455."""
     from websockets.server import ServerProtocol
     from websockets.http11 import Request
@@ -129,8 +153,11 @@ def serve(handler,ledger,sid):
         upstream=None;ident=None;timer=None;closed=False
         try:
             start=exact_json(device.recv(timeout=5))
-            if set(start)!={"type","consent","thread_id","history","history_scope"} or start["type"]!="start" or start["consent"] is not True or type(start["history"]) is not bool:raise ValueError("Explicit voice consent required.")
-            thread=start["thread_id"];ident,history=ledger.admit(sid,thread,start["history"],start["history_scope"])
+            fields={"type","consent","thread_id","history","history_scope"}|({"ticket"} if require_ticket else set())
+            if set(start)!=fields or start["type"]!="start" or start["consent"] is not True or type(start["history"]) is not bool:raise ValueError("Explicit voice consent required.")
+            thread=start["thread_id"]
+            if require_ticket:ledger.consume_ticket(sid,thread,start["history"],start["history_scope"],start["ticket"])
+            ident,history=ledger.admit(sid,thread,start["history"],start["history_scope"])
             began=time.monotonic();deadline=began+ledger.seconds
             # Forced socket shutdown protects against stalled send, not just recv timeouts.
             expired=threading.Event()

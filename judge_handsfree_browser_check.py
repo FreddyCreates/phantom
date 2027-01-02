@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
    for scenario in ('loop','edit','cancel-asr','cancel-chat','work-draft','workspace-voice','stop-review'):
     page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width==390,has_touch=width==390);page.add_init_script(INIT);errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:requests.append((r.method,r.url)))
     page.route('**/*',lambda r:r.continue_() if r.request.url==base or r.request.url.startswith(base+'/') else r.abort())
-    page.goto(base);expect(page.locator('#realtime-toggle')).to_be_enabled();expect(page.locator('#realtime-toggle')).to_have_attribute('aria-label','Start turn-based voice chat');assert page.evaluate('fixture.tracks.length')==0
+    page.goto(base);expect(page.locator('#realtime-toggle')).to_be_disabled();expect(page.locator('#realtime-toggle')).to_have_attribute('aria-label','Live voice unavailable');assert page.evaluate('fixture.tracks.length')==0
     def tap(sel):
       target=page.locator(sel);target.tap() if width==390 else target.click()
     def begin(history=False):
@@ -45,8 +45,9 @@ with tempfile.TemporaryDirectory() as tmp:
       if scenario=='workspace-voice':
         if width==390:tap('#header-workspace')
         else:tap('#workspace-home')
-        tap('#workspace-voice');expect(page.locator('#app')).to_have_attribute('data-view','chat')
-      else:tap('#realtime-toggle')
+        tap('#workspace-voice');expect(page.locator('#app')).to_have_attribute('data-view','chat');expect(page.locator('#handsfree-dialog')).not_to_be_visible();assert page.evaluate('fixture.tracks.length')==0
+      # Explicit legacy internal compatibility regression only. Not a primary UI action.
+      page.locator('#handsfree-toggle').evaluate("el=>el.click()")
       expect(page.locator('#handsfree-dialog')).to_be_visible();expect(page.locator('#handsfree-start')).to_be_disabled();assert page.evaluate('fixture.tracks.length')==0
       page.locator('#handsfree-audio-consent').check();expect(page.locator('#handsfree-start')).to_be_disabled();page.locator('#handsfree-chat-consent').check()
       if history:page.locator('#handsfree-history-consent').check()
@@ -90,6 +91,6 @@ with tempfile.TemporaryDirectory() as tmp:
       utterance('Publish the report and send payment.');expect(page.locator('#voice-draft')).to_have_value('Publish the report and send payment.');expect(page.locator('#handsfree-status')).to_contain_text('saved as a draft');page.wait_for_timeout(3300);assert posts('/api/chat')==0 and page.evaluate("fixture.tracks.at(-1).readyState==='ended'");expect(page.locator('#run')).to_be_disabled()
     assert posts('/api/build')==posts('/api/research')==posts('/api/run')==0
     assert not errors,errors;assert all(u.startswith(base+'/') for _,u in requests),requests;assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    page.close();print('PASS',width,scenario,'actual local UI/API/SQLite; synthetic audio and responses; no external requests',flush=True)
+    page.close();print('PASS',width,scenario,'legacy internal compatibility/API/SQLite; primary live voice remains unavailable; synthetic audio and responses; no external requests',flush=True)
    srv.shutdown();srv.server_close()
   browser.close()

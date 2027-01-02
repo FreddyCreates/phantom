@@ -1,0 +1,11 @@
+# Phantom natural project workflow
+
+Private source-only review from exact public commit 039627fd2aed6fa8d854a92c49c75449d03e588b, tree aeaf7b6b7493fa33ea396a66b6910898dbec6a39 (all 176 original Git blobs verified).
+
+The existing single reviewed composer now recognizes explicit natural software briefs, e.g. “Build me a website for a fictional bicycle shop” or “Build me a full website for a fictional bookstore,” and selects the existing single/multipage project lane. It keeps the exact brief for review. A bare request or ordinary question remains conversation; arbitrary URL work remains under its existing source consent gate.
+
+Once the project completes, say or type “Show project files,” “Open index.html,” “Show project preview,” “Edit project,” or “Change the homepage headline to Repair your bicycle with care.” Reviewed local commands only open the exact saved artifact or prepare the existing deterministic design editor; they are fenced by guest session, originating conversation, current version and project SHA. A literal edit shows its old/new value and never writes until the user presses Save new version. The existing backend validates/recompiles the design and stores the new source version with unchanged CAS, idempotency, preview and verified ZIP. Arbitrary source code execution, unreviewed remote browsing, unbounded model-based patching and multiple projects per guest are not added.
+
+Executed 34 Node and 14 Python focused regression tests, including actual in-process native HTTP/SQLite (injected synthetic model) starting with the natural user brief, inspecting retained index.html, preparing a literal edit, verifying no mutation before review, explicit source save, exact changed HTML and preview, ZIP digest, no extra model admission, duplicate/stale/cross-guest refusal, and restart reopen. No physical microphone or actual browser binary available; client UI was verified through actual pure interpreter and source wiring tests, not live device/browser. No provider request, remote build, deployment or publication.
+
+Integrate the two runtime files by exact hunks; preserve concurrent realtime transport and budget work. The new test/doc files are additive. Regenerate manifests/allowlist on the eventual combined exact source.

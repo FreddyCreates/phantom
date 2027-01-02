@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from judge import Demo
-from judge_muse import validate_response,ChatRejected,CAP,RESERVE,MAX_ADMISSIONS
+from judge_muse import validate_response,ChatRejected,CAP,RESERVE,CHAT_RESERVE,MAX_ADMISSIONS
 from judge_fair_policy import FairJudgePolicy,DEFAULT_FAIR_SHARES
 from judge_muse_voice import VOICE_RESERVE_MICRO_USD
 from test_judge_muse import raw
@@ -34,7 +34,7 @@ class FairJudgePolicyTests(unittest.TestCase):
         policy=FairJudgePolicy(16,CAP,MAX_ADMISSIONS)
         self.assertEqual((policy.guest_admission_cap,policy.guest_cost_cap),(15,312500))
         initial=self.demo.state(self.a)
-        self.assertEqual(initial['chat_remaining'],15);self.assertEqual(initial['recorded_voice_remaining'],15)
+        self.assertEqual(initial['chat_remaining'],312500//CHAT_RESERVE);self.assertEqual(initial['recorded_voice_remaining'],15)
         for i in range(9):self.chat(i+1)
         for j in range(3):self.demo.voice.transcribe(self.a,format(100+j,'032x'),wav())
         s=self.demo.state(self.a);q=s['guest_model_quota']
@@ -64,17 +64,17 @@ class FairJudgePolicyTests(unittest.TestCase):
             # Malformed persisted receipt must not release the full hold.
             old=d.execute("SELECT receipt FROM judge_chat_turns WHERE session=? AND request_id=?",(self.a,rid)).fetchone()[0]
             d.execute("UPDATE judge_chat_turns SET receipt='invalid' WHERE session=? AND request_id=?",(self.a,rid))
-            self.assertEqual(self.demo.chat.quota(d,self.a)['committed_micro_usd'],RESERVE)
+            self.assertEqual(self.demo.chat.quota(d,self.a)['committed_micro_usd'],CHAT_RESERVE)
             d.execute("UPDATE judge_chat_turns SET receipt=? WHERE session=? AND request_id=?",(old,self.a,rid))
         self.assertTrue(self.demo.chat.admit(self.a,'a'*32,'Pending costly work',False))
-        self.assertEqual(q()['committed_micro_usd'],2521+RESERVE)
+        self.assertEqual(q()['committed_micro_usd'],2521+CHAT_RESERVE)
         with self.assertRaises(ChatRejected) as ex:self.demo.voice.transcribe(self.a,'b'*32,wav())
         self.assertEqual(ex.exception.status,409)
         # Interrupted pending request is durable, never replayed or freed.
         restored=Demo(self.path,chat_model=self.model,voice_model=voice,fair_shares=16)
         state=restored.state(self.a)
         self.assertEqual(state['chat_turns'][-1]['state'],'uncertain')
-        self.assertEqual(state['guest_model_quota']['committed_micro_usd'],2521+RESERVE)
+        self.assertEqual(state['guest_model_quota']['committed_micro_usd'],2521+CHAT_RESERVE)
         self.assertFalse(restored.chat.admit(self.a,'a'*32,'Pending costly work',False))
         restored.chat.run(self.a,'a'*32)
         self.assertEqual(len(self.calls),1)
@@ -88,12 +88,12 @@ class FairJudgePolicyTests(unittest.TestCase):
             barrier.wait()
             try:out.append(self.demo.chat.admit(sid,rid,'One reservation can fit',False))
             except ChatRejected as ex:out.append(ex.status)
-        with patch('judge_muse.CAP',RESERVE):
+        with patch('judge_muse.CAP',CHAT_RESERVE):
             ts=[threading.Thread(target=run,args=(self.a,'a'*32)),threading.Thread(target=run,args=(self.b,'b'*32))]
             for t in ts:t.start()
             for t in ts:t.join()
             self.assertEqual(sorted(str(x) for x in out),['429','True'])
-            with self.demo.db() as d:self.assertEqual(self.demo.chat.count(d),(1,RESERVE))
+            with self.demo.db() as d:self.assertEqual(self.demo.chat.count(d),(1,CHAT_RESERVE))
             c=self.demo.session() # free guest sign-in does not create paid budget.
             with self.assertRaises(ChatRejected):self.demo.chat.admit(c,'c'*32,'Global budget already held',False)
         with patch('judge_muse.MAX_ADMISSIONS',1):
@@ -111,7 +111,8 @@ class FairJudgePolicyTests(unittest.TestCase):
             upgraded=Demo(p,chat_model=self.model,fair_shares=16)
             after=upgraded.state(sid)
             self.assertEqual(after['chat_turns'],before['chat_turns'])
-            self.assertEqual(after['chat_remaining'],10)
+            self.assertEqual(after['guest_model_quota']['model_admissions_remaining'],10)
+            self.assertEqual(after['chat_remaining'],(312500-5*2521)//CHAT_RESERVE)
             self.assertEqual(after['guest_model_quota']['committed_micro_usd'],5*2521)
             self.assertTrue(upgraded.chat.admit(sid,'f'*32,'Sixth user turn after upgrade',True))
             upgraded.chat.run(sid,'f'*32)
@@ -165,10 +166,12 @@ class FairJudgePolicyTests(unittest.TestCase):
             p=Path(root)/'showcase.db';new=Demo(p,chat_model=self.model,voice_model=voice,fair_shares=DEFAULT_FAIR_SHARES)
             sid=new.session();initial=new.state(sid)
             self.assertEqual(initial['guest_model_quota']['guest_cost_cap_micro_usd'],1_250_000)
-            self.assertEqual(initial['chat_remaining'],62)
+            self.assertEqual(initial['chat_remaining'],1_250_000//CHAT_RESERVE)
+            self.assertEqual(initial['guest_model_quota']['model_admissions_remaining'],62)
             self.assertEqual(initial['recorded_voice_remaining'],62)
             self.assertTrue(new.chat.admit(sid,'e'*32,'Arbitrary fixture question',False));new.chat.run(sid,'e'*32)
-            self.assertEqual(new.state(sid)['chat_remaining'],61)
+            self.assertEqual(new.state(sid)['guest_model_quota']['model_admissions_remaining'],61)
+            self.assertEqual(new.state(sid)['chat_remaining'],(1_250_000-2521)//CHAT_RESERVE)
             restored=Demo(p,chat_model=self.model,fair_shares=4)
             self.assertEqual(restored.state(sid)['guest_model_quota'],new.state(sid)['guest_model_quota'])
             with self.assertRaises(ValueError):Demo(p,chat_model=self.model,fair_shares=16)

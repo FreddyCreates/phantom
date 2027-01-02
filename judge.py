@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from phantom import GatewayModel, scholarly, request_json, references
 import judge_notes_browser as notes_browser
 import judge_public_web as public_web
-from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages,RESERVE,CAP,MAX_ADMISSIONS
+from judge_muse import ChatLedger, MuseAdapter, ChatRejected, BUILD_ID, BUILD_PROMPT,described_messages,RESERVE,CAP,MAX_ADMISSIONS,MAX_CHAT_BODY_BYTES
 from judge_fair_policy import FairJudgePolicy,verify_existing_policy,DEFAULT_FAIR_SHARES,MIN_FAIR_SHARES,MAX_FAIR_SHARES
 from judge_described_build import description,DESCRIBED_DEVELOPER
 from judge_site_ast import SITE_DEVELOPER,site_archive,site_manifest,node_preview_archive
@@ -132,7 +132,7 @@ class Demo:
                     if denied:reason=denied[0]
                     elif not self.chat.build_available(d,sid):reason="This session's build allowance has been used."
             out[kind]={"available":reason is None,"reason":reason,"session_remaining":0 if own else 1,"global_remaining":global_remaining}
-        for kind,enabled,remaining,reserve in (("chat",chat["chat_enabled"],chat["chat_remaining"],RESERVE),("voice",voice["recorded_voice_enabled"],voice["recorded_voice_remaining"],VOICE_RESERVE_MICRO_USD)):
+        for kind,enabled,remaining,reserve in (("chat",chat["chat_enabled"],chat["chat_remaining"],self.chat.chat_reserve),("voice",voice["recorded_voice_enabled"],voice["recorded_voice_remaining"],VOICE_RESERVE_MICRO_USD)):
             reason=None
             if not enabled:reason="Model unavailable." if kind=="chat" else "Recorded voice unavailable."
             elif remaining<=0 and not self.chat.fair_policy:reason="This session's allowance has been used."
@@ -311,13 +311,15 @@ class Demo:
                     if register:state="complete";result=register
             with self.db() as d:d.execute("UPDATE runs SET state=?,result=? WHERE session=? AND kind=? AND state='running'",(state,canonical(result),sid,kind))
 
-def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_window=None):
+def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_window=None,reviewed_realtime_origin=None):
     # The proxy contract must be verified before public activation. No forwarding
     # header or peer IP is used for trust or tracking.
     if bind not in ("127.0.0.1","0.0.0.0"):raise ValueError("Unsupported judge bind")
     if bind!="127.0.0.1" and (not secure or not public_origin):raise ValueError("Public judge requires a secure cookie and reviewed HTTPS public origin")
     public=origin_authority(public_origin) if public_origin is not None else None
     if public and not secure:raise ValueError("Public HTTPS origin requires a secure guest cookie")
+    if reviewed_realtime_origin is not None and (not public or reviewed_realtime_origin!=public_origin or not secure or not demo.realtime.adapter):raise ValueError("Realtime public origin must match the explicitly reviewed secure server and configured relay.")
+    if public and demo.realtime.adapter and reviewed_realtime_origin!=public_origin:raise ValueError("Realtime public transport requires explicit separate review.")
     limiter=request_window or GuestRequestWindow()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*a):pass
@@ -325,7 +327,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
         def send(self,status,value,typ="application/json",extra=None):
             data=value if isinstance(value,bytes) else canonical(value).encode()
             self.send_response(status);self.send_header("Content-Type",typ);self.send_header("Content-Length",str(len(data)))
-            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; img-src 'self' blob:; media-src blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=(), microphone=(self)"}.items():self.send_header(k,v)
+            for k,v in {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; img-src 'self' blob:; media-src blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'"+(" wss://"+public[1] if reviewed_realtime_origin else "")+"; frame-src 'self' blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), geolocation=(), payment=(), microphone=(self)"}.items():self.send_header(k,v)
             for k,v in (extra or {}).items():self.send_header(k,v)
             self.end_headers()
             try:self.wfile.write(data)
@@ -369,13 +371,16 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
             extra={"Retry-After":str(e.retry_after)} if getattr(e,"retry_after",None) is not None else None
             self.send(e.status,{"error":str(e)},extra=extra)
         def do_GET(self):
+            if self.path=="/api/realtime":
+                self.protocol_version="HTTP/1.1";self.close_connection=True
             try:
                 self.host()
                 if self.path.startswith("/api/"):self.origin(required=False)
                 if self.path=="/api/realtime":
                     self.origin();sid=self.sid()
                     if not demo.realtime.adapter:raise Rejected("Live voice is not configured.",503)
-                    return realtime.serve(self,demo.realtime,sid)
+                    if self.headers.get("Transfer-Encoding") is not None or self.headers.get_all("Content-Length") not in (None,["0"]):raise Rejected("WebSocket upgrade must not contain a request body.",400)
+                    return realtime.serve(self,demo.realtime,sid,require_ticket=bool(public))
                 static={"/":("judge.html","text/html; charset=utf-8"),"/judge.js":("judge.js","application/javascript"),"/judge-realtime.js":("judge-realtime.js","application/javascript"),"/judge-composer-menu.js":("judge-composer-menu.js","application/javascript"),"/judge-work-search.js":("judge-work-search.js","application/javascript"),"/judge.css":("judge.css","text/css"),"/pocket-turn.js":("pocket-turn.js","application/javascript"),"/voice-draft.js":("voice-draft.js","application/javascript"),"/judge-voice-workspace.js":("judge-voice-workspace.js","application/javascript"),"/judge-recorded-voice.js":("judge-recorded-voice.js","application/javascript"),"/judge-conversation-voice.js":("judge-conversation-voice.js","application/javascript"),"/judge-mic-worklet.js":("judge-mic-worklet.js","application/javascript"),"/judge-handsfree.js":("judge-handsfree.js","application/javascript"),"/judge-locales.js":("judge-locales.js","application/javascript"),"/phantom-character.webp":("phantom-character.webp","image/webp"),"/phantom-avatar.webp":("phantom-avatar.webp","image/webp")}
                 if self.path in static:
                     name,typ=static[self.path];return self.send(200,Path(__file__).with_name(name).read_bytes(),typ)
@@ -386,7 +391,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                         availability=demo.chat.state(d,"");voice=demo.voice.state(d,"");rt=demo.realtime.availability(d)
                         lanes=demo.lane_availability(d,"",availability,voice)
                         build_available=lanes["build"]["available"]
-                    return self.send(200,{"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},**rt,"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
+                    return self.send(200,{"identity":{"kind":"guest","account_authenticated":False,"owner_authority":False},**rt,"recorded_voice_enabled":voice["recorded_voice_enabled"],"recorded_voice_available":voice["recorded_voice_available"],"recorded_voice_remaining":voice["recorded_voice_remaining"],"chat_available":availability["chat_available"],"chat_remaining":availability["chat_remaining"],"chat_input_max_bytes":availability["chat_input_max_bytes"],"chat_completion_limit":availability["chat_completion_limit"],"chat_prompt_limit":availability["chat_prompt_limit"],"project":p,"manifest":manifest(p),"preview":make_preview(p),"label":"Prepared sample; not model-generated.","model_enabled":bool(demo.chat.model or demo.model),"build_provider":"muse-spark-1.3" if demo.chat.model else "openrouter/free" if demo.model else None,"build_available":build_available,"lanes":lanes,"web_sources":public_web.catalog(),"browser_enabled":notes_browser.available(),"chat_enabled":bool(demo.chat.model)})
                 if self.path=="/api/sample.zip":return self.send(200,archive(PREPARED),"application/zip",{"Content-Disposition":"attachment; filename=prepared-project.zip"})
                 if self.path=="/api/state":return self.send(200,demo.state(self.sid()))
                 if self.path.startswith("/api/images/"):
@@ -459,6 +464,9 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
         def do_POST(self):
             try:
                 self.origin()
+                if self.path=="/api/realtime-ticket":
+                    if not reviewed_realtime_origin:raise Rejected("Public live voice is not configured.",503)
+                    sid=self.sid();return self.send(200,demo.realtime.issue_ticket(sid,self.read_json(self.body_size(512))))
                 if self.path=="/api/images":
                     size=self.body_size(images.MAX_BYTES);sid=self.sid()
                     if self.headers.get_all("X-Phantom-Image-Consent")!=["yes"]:raise Rejected("Confirm saving the selected image.")
@@ -483,7 +491,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
                     audio=self.rfile.read(size)
                     if len(audio)!=size:raise Rejected("Incomplete recording.")
                     return self.send(200,demo.voice.transcribe(sid,request_id,audio))
-                size=self.body_size(22000 if self.path=="/api/build/revise" else 26000 if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 4096 if self.path=="/api/web" else 3000 if self.path in ("/api/research","/api/research-synthesis") else 128)
+                size=self.body_size(22000 if self.path=="/api/build/revise" else MAX_CHAT_BODY_BYTES if self.path=="/api/chat" else 10000 if self.path=="/api/build" else 4096 if self.path=="/api/web" else 3000 if self.path in ("/api/research","/api/research-synthesis") else 128)
                 if self.headers.get_all("Content-Type")!=["application/json"]:raise Rejected("Invalid request body.")
                 body=self.read_json(size)
                 if self.path=="/api/session":
@@ -545,7 +553,7 @@ def server(demo,port,bind="127.0.0.1",secure=False,public_origin=None,request_wi
     return LimitedServer((bind,port),Handler)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--public-origin",help="Explicit reviewed public HTTPS origin; required for nonloopback bind");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");plans=p.add_mutually_exclusive_group();plans.add_argument("--enable-agent-plans",dest="enable_agent_plans",action="store_true",help="Reviewed single-call structured proposals; no automatic execution (default)");plans.add_argument("--disable-agent-plans",dest="enable_agent_plans",action="store_false",help="Explicit compatibility mode for a provider without structured proposals");p.set_defaults(enable_agent_plans=True);fair=p.add_mutually_exclusive_group();fair.add_argument("--judge-fair-shares",type=int,choices=range(MIN_FAIR_SHARES,MAX_FAIR_SHARES+1),default=DEFAULT_FAIR_SHARES,help="Number of fair guest cost/admission shares of unchanged total judge budget (default 4)");fair.add_argument("--judge-legacy-limits",action="store_true",help="Explicit legacy compatibility mode, not a model limit");p.add_argument("--voice-session-cap",type=int,choices=(2,8),default=2,help="Legacy compatibility mode only; fair policy uses shared judge quota");p.add_argument("--enable-public-web",action="store_true");p.add_argument("--enable-realtime-voice",action="store_true",help="Private reviewed loopback realtime voice only");p.add_argument("--realtime-session-seconds",type=int,default=realtime.DEFAULT_SECONDS,help="Operator review duration policy, funded from existing $5 ledger");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--state",required=True);p.add_argument("--port",type=int,default=8081);p.add_argument("--bind",default="127.0.0.1",choices=("127.0.0.1","0.0.0.0"));p.add_argument("--secure-cookie",action="store_true");p.add_argument("--public-origin",help="Explicit reviewed public HTTPS origin; required for nonloopback bind");p.add_argument("--connector");g=p.add_mutually_exclusive_group();g.add_argument("--muse-connector",help="Reviewed exact Fly custom API connector base");g.add_argument("--enable-muse",action="store_true",help="Private loopback-only direct credential test");p.add_argument("--enable-recorded-voice",action="store_true",help="Explicitly enable reviewed ASR route on the same custom connector");plans=p.add_mutually_exclusive_group();plans.add_argument("--enable-agent-plans",dest="enable_agent_plans",action="store_true",help="Reviewed single-call structured proposals; no automatic execution (default)");plans.add_argument("--disable-agent-plans",dest="enable_agent_plans",action="store_false",help="Explicit compatibility mode for a provider without structured proposals");p.set_defaults(enable_agent_plans=True);fair=p.add_mutually_exclusive_group();fair.add_argument("--judge-fair-shares",type=int,choices=range(MIN_FAIR_SHARES,MAX_FAIR_SHARES+1),default=DEFAULT_FAIR_SHARES,help="Number of fair guest cost/admission shares of unchanged total judge budget (default 4)");fair.add_argument("--judge-legacy-limits",action="store_true",help="Explicit legacy compatibility mode, not a model limit");p.add_argument("--voice-session-cap",type=int,choices=(2,8),default=2,help="Legacy compatibility mode only; fair policy uses shared judge quota");p.add_argument("--enable-public-web",action="store_true");p.add_argument("--enable-realtime-voice",action="store_true",help="Private reviewed loopback realtime voice only");p.add_argument("--reviewed-realtime-public-origin",help="Exact HTTPS public origin; enable only after separate hosting and provider verification");p.add_argument("--realtime-session-seconds",type=int,default=realtime.DEFAULT_SECONDS,help="Operator review duration policy, funded from existing $5 ledger");args=p.parse_args()
     if args.bind!="127.0.0.1" and (not args.secure_cookie or not args.public_origin):raise SystemExit("Public judge requires secure cookie and an explicitly reviewed HTTPS origin.")
     if args.public_origin:
         try:origin_authority(args.public_origin)
@@ -553,7 +561,8 @@ def main():
         if not args.secure_cookie:raise SystemExit("Public HTTPS origin requires secure cookie.")
     if args.enable_recorded_voice and not args.muse_connector:raise SystemExit("Recorded voice requires the reviewed custom connector.")
     if args.enable_muse and args.bind!="127.0.0.1":raise SystemExit("Direct Muse credential mode is private loopback only.")
-    if args.enable_realtime_voice and (args.bind!="127.0.0.1" or args.public_origin):raise SystemExit("Realtime provider requires separate public transport/auth certification. Private loopback only.")
+    if args.reviewed_realtime_public_origin and (not args.enable_realtime_voice or not args.secure_cookie or args.reviewed_realtime_public_origin!=args.public_origin):raise SystemExit("Reviewed realtime public origin must exactly match secure public origin and explicit relay enablement.")
+    if args.enable_realtime_voice and (args.bind!="127.0.0.1" or args.public_origin) and (not args.reviewed_realtime_public_origin or args.reviewed_realtime_public_origin!=args.public_origin):raise SystemExit("Realtime provider requires separate public transport/auth review.")
     os.umask(0o077);root=Path(args.state);root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if root.is_symlink() or root.stat().st_mode&0o077 or (root/"owner.cap").exists() or (root/"phantom.sqlite").exists():raise SystemExit("Use a new private judge-only directory.")
     path=root/"judge-demo.sqlite"
@@ -564,5 +573,5 @@ def main():
         voice_model=MuseVoiceAdapter(args.muse_connector) if args.enable_recorded_voice else None
         rt_adapter=realtime.RealtimeAdapter(os.environ.get("PHANTOM_MUSE_REALTIME_KEY")) if args.enable_realtime_voice else None
         demo=Demo(path,model=GatewayModel(args.connector) if args.connector else None,chat_model=chat_model,voice_model=voice_model,web_fetch=public_web.fetch_page if args.enable_public_web else None,voice_session_cap=args.voice_session_cap,agent_plans=args.enable_agent_plans,fair_shares=None if args.judge_legacy_limits else args.judge_fair_shares,realtime_adapter=rt_adapter,realtime_seconds=args.realtime_session_seconds)
-        server(demo,args.port,args.bind,args.secure_cookie,args.public_origin).serve_forever()
+        server(demo,args.port,args.bind,args.secure_cookie,args.public_origin,reviewed_realtime_origin=args.reviewed_realtime_public_origin).serve_forever()
 if __name__=="__main__":main()

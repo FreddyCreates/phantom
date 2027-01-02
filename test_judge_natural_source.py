@@ -28,7 +28,7 @@ class NaturalSource(unittest.TestCase):
   r=self.wait(cookie,'web');self.assertEqual(r['state'],'complete')
   return r['result']['sha256'],payload
  def test_oversized_history_does_not_discard_prior_context(self):
-  rows=messages_for('Current question',[('earliest fact','early answer'),('latest question','é'*7000)])
+  rows=messages_for('Current question',[('earliest fact','early answer'),('latest question','é'*15000)])
   self.assertEqual(rows[1]['content'],'earliest fact');self.assertIn('latest question',str(rows));self.assertIn('earlier turn excerpt; truncated',str(rows))
   self.assertLessEqual(sum(len(v['content'].encode()) for v in rows[1:]),MAX_INPUT_BYTES)
  def test_exact_natural_url_no_expansion(self):

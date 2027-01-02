@@ -1,7 +1,7 @@
 import unittest,tempfile
 from pathlib import Path
 from judge import Demo
-from judge_muse import DEVELOPER,BUILD_DEVELOPER,MAX_INPUT_BYTES,MAX_PROMPT_TOKENS,MAX_OUTPUT_TOKENS,RESERVE,messages_for,usage_cost,validate_response
+from judge_muse import DEVELOPER,BUILD_DEVELOPER,MAX_INPUT_BYTES,MAX_PROMPT_TOKENS,MAX_OUTPUT_TOKENS,CHAT_RESERVE,PRIOR_CONTEXT_DEVELOPER,messages_for,usage_cost,validate_response
 from judge_described_build import DESCRIBED_DEVELOPER
 from test_judge_muse import raw
 class Persona(unittest.TestCase):
@@ -18,7 +18,7 @@ class Persona(unittest.TestCase):
   m=messages_for("Who are you?",[("x"*(MAX_INPUT_BYTES-100),"a"),("latest","answer")])
   self.assertEqual(m[0],{"role":"developer","content":DEVELOPER})
   self.assertLessEqual(sum(len(x["content"].encode()) for x in m[1:]),MAX_INPUT_BYTES)
-  self.assertLessEqual(usage_cost({"prompt_tokens":MAX_PROMPT_TOKENS,"completion_tokens":MAX_OUTPUT_TOKENS,"total_tokens":MAX_PROMPT_TOKENS+MAX_OUTPUT_TOKENS})["micro_usd"],RESERVE)
+  self.assertLessEqual(usage_cost({"prompt_tokens":MAX_PROMPT_TOKENS,"completion_tokens":MAX_OUTPUT_TOKENS,"total_tokens":MAX_PROMPT_TOKENS+MAX_OUTPUT_TOKENS})["micro_usd"],CHAT_RESERVE)
  def test_actual_ledger_injected_prompt(self):
   with tempfile.TemporaryDirectory() as tmp:
    seen=[]
@@ -27,6 +27,6 @@ class Persona(unittest.TestCase):
    demo=Demo(Path(tmp)/"persona.sqlite",chat_model=adapter);a=demo.session();b=demo.session()
    demo.chat.admit(a,"a"*32,"Who are you?",False);demo.chat.run(a,"a"*32)
    demo.chat.admit(b,"b"*32,"What can you do?",True);demo.chat.run(b,"b"*32)
-   self.assertEqual(seen[0][0]["content"],DEVELOPER);self.assertEqual(len(seen[1]),2)
+   self.assertEqual(seen[0][0]["content"],PRIOR_CONTEXT_DEVELOPER);self.assertEqual(len(seen[1]),2)
    self.assertEqual(demo.state(a)["chat_turns"][0]["answer"],"Fixture identity answer")
 if __name__=="__main__":unittest.main()

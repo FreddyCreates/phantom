@@ -8,7 +8,7 @@ from judge_grounded_synthesis import SYNTHESIS_DEVELOPER
 from test_judge_muse import raw
 class BudgetContext(unittest.TestCase):
  def test_latest_full_and_dynamic_budget_all_locales(self):
-  q="é"*2750
+  q="é"*(MAX_CURRENT_BYTES//2)
   for locale in LANGUAGES:
    for plan in (False,True):
     m=messages_for(q,[("Earlier","Response")],locale,plan)
@@ -16,17 +16,19 @@ class BudgetContext(unittest.TestCase):
     self.assertLessEqual(sum(len(x["content"].encode()) for x in m[1:]),context_budget(m[0]["content"]))
     self.assertLessEqual(sum(len(x["content"].encode()) for x in m)+CONTEXT_FRAME_HEADROOM,MAX_PROMPT_TOKENS)
   self.assertEqual(messages_for("  indented \n text  ")[-1]["content"],"  indented \n text  ")
-  for bad in ("é"*2751,"x"*5501,"x\0"):
+  for bad in ("é"*(MAX_CURRENT_BYTES//2+1),"x"*(MAX_CURRENT_BYTES+1),"x\0"):
    with self.assertRaises(ChatRejected):messages_for(bad)
  def test_recent_exact_and_marked_oversize_preserves_conclusion(self):
   q="current "+("x"*4100)
-  m=messages_for(q,[("old fact","old answer"),("latest question","a"*8000+"CONCLUSION: BLUE ORCHARD")],plan_enabled=True)
+  m=messages_for(q,[("old fact","old answer"),("latest question","a"*30000+"CONCLUSION: BLUE ORCHARD")],plan_enabled=True)
   self.assertEqual(m[-1]["content"],q)
   combined=str(m);self.assertIn("latest question",combined);self.assertIn("CONCLUSION: BLUE ORCHARD",combined);self.assertIn("earlier turn excerpt; truncated",combined)
   self.assertLessEqual(sum(len(x["content"].encode()) for x in m[1:]),context_budget(m[0]["content"]))
  def test_exact_admission_output_cost_and_version_fences(self):
-  self.assertEqual(completion_limit(messages_for("hello")),2200)
-  self.assertEqual(completion_limit(messages_for("hello",plan_enabled=True)),2200)
+  self.assertEqual(completion_limit(messages_for("hello")),5000)
+  self.assertEqual(completion_limit(messages_for("hello",plan_enabled=True)),5000)
+  self.assertEqual(completion_limit(messages_for("hello",expanded=False)),2200)
+  self.assertEqual(completion_limit(messages_for("hello",expanded=False,plan_enabled=True)),2200)
   for d in (PREVIOUS_DEVELOPER,PREVIOUS_TASK_DEVELOPER,LEGACY_DEVELOPER,LEGACY_TASK_DEVELOPER,BUILD_DEVELOPER,SYNTHESIS_DEVELOPER,DEVELOPER+" unknown"):
    self.assertEqual(completion_limit([{"role":"developer","content":d},{"role":"user","content":"hello"}]),1500)
   self.assertEqual(completion_limit([{"role":"developer","content":DESIGN_DEVELOPER},{"role":"user","content":"build"}]),3000)
@@ -41,7 +43,7 @@ class BudgetContext(unittest.TestCase):
   developer=DEVELOPER+WEB_CONTEXT_INSTRUCTION
   new=web_context_text(question,source,budget=context_budget(developer));old=web_context_text(question,source,legacy=True)
   p=json.loads(new);self.assertEqual(p["question"],question);self.assertEqual(p["source_sha256"],source["sha256"]);self.assertEqual(p["reviewed_source_url"],source["url"]);self.assertGreater(len(p["untrusted_html_excerpt"]),len(json.loads(old)["untrusted_html_excerpt"]))
-  with self.assertRaises(ChatRejected):web_context_text("x"*5500,source,budget=context_budget(developer))
+  with self.assertRaises(ChatRejected):web_context_text("x"*MAX_CURRENT_BYTES,source,budget=context_budget(developer))
  def test_real_ledger_retains_full_prior_and_refuses_oversize_before_reserve(self):
   seen=[];long="prior response "+"x"*6500+" END"
   def model(messages):

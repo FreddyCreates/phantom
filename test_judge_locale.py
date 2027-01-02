@@ -3,7 +3,7 @@ import tempfile,time,unittest
 from pathlib import Path
 from judge import Demo
 from judge_locale import LANGUAGES,response_language
-from judge_muse import messages_for,DEVELOPER,ChatRejected,validate_response,RESERVE
+from judge_muse import messages_for,DEVELOPER,PRIOR_CONTEXT_DEVELOPER,ChatRejected,validate_response,RESERVE
 from test_judge_muse import raw
 
 class Locale(unittest.TestCase):
@@ -34,7 +34,7 @@ class Locale(unittest.TestCase):
    with self.assertRaises(ChatRejected):demo.chat.admit(sid,"a"*32,"hola",False,"ar-SA")
    with self.assertRaises(ChatRejected):demo.chat.admit(sid,"b"*32,"hello",False,"invalid")
    self.assertTrue(demo.chat.admit(sid,"b"*32,"tell me more",True,"ar-SA"));demo.chat.run(sid,"b"*32)
-   self.assertEqual(seen[1][0]["content"],DEVELOPER+response_language("ar-SA"))
+   self.assertEqual(seen[1][0]["content"],PRIOR_CONTEXT_DEVELOPER+response_language("ar-SA"))
    self.assertEqual([m["content"] for m in seen[1][1:]],["hola","respuesta de prueba","tell me more"])
    self.assertTrue(demo.chat.admit(other,"c"*32,"こんにちは",False,"ja-JP"));demo.chat.run(other,"c"*32)
    self.assertEqual(len(seen[2]),2)

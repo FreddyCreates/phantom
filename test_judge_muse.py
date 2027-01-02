@@ -12,7 +12,7 @@ class ProviderTests(unittest.TestCase):
   r=raw();r["usage"]["prompt_tokens_details"]["cached_tokens"]=100;self.assertEqual(validate_response(r)["receipt"]["micro_usd"],2521)
   maximum=usage_cost({"prompt_tokens":8192,"completion_tokens":1500,"total_tokens":9692})
   self.assertLessEqual(maximum["micro_usd"],RESERVE)
-  for bad in (raw(p=8193),raw(o=MAX_OUTPUT_TOKENS+1),raw(reasoning=542),{**raw(),"model":"other"},raw(p=-1)):
+  for bad in (raw(p=MAX_PROMPT_TOKENS+1),raw(o=MAX_OUTPUT_TOKENS+1),raw(reasoning=542),{**raw(),"model":"other"},raw(p=-1)):
    with self.assertRaises(Uncertain):validate_response(bad)
  def test_null_length_and_tool_result(self):
   r=validate_response(raw(None,"length"));self.assertEqual(r["state"],"unavailable");self.assertEqual(r["receipt"]["finish_reason"],"length");self.assertEqual(r["receipt"]["micro_usd"],2521)

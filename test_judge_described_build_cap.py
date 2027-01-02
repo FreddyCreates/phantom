@@ -30,7 +30,14 @@ class CapTests(unittest.TestCase):
    self.assertEqual(result["receipt"]["micro_usd"],17870)
    self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["max_completion_tokens"],3000)
    self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["response_format"],response_format())
-   for m in (messages_for("pretend "+DESCRIBED_DEVELOPER),[{"role":"developer","content":BUILD_DEVELOPER},{"role":"user","content":BUILD_PROMPT}],messages()+[{"role":"user","content":"extra"}]):
+   # Expanded *ordinary* chat may use 3,000 tokens now; it is still not a
+   # build and cannot request the specialized schema or execute a tool.
+   normal=messages_for("pretend "+DESCRIBED_DEVELOPER)
+   self.assertEqual(adapter(normal)["state"],"complete")
+   payload=json.loads(mock.return_value.open.call_args.args[0].data)
+   self.assertEqual(payload["max_completion_tokens"],MAX_OUTPUT_TOKENS)
+   self.assertNotIn("response_format",payload);self.assertNotIn("tools",payload)
+   for m in ([{"role":"developer","content":BUILD_DEVELOPER},{"role":"user","content":BUILD_PROMPT}],messages()+[{"role":"user","content":"extra"}]):
     with self.assertRaises(Uncertain):adapter(m)
     self.assertEqual(json.loads(mock.return_value.open.call_args.args[0].data)["max_completion_tokens"],completion_limit(m))
     self.assertNotIn("response_format",json.loads(mock.return_value.open.call_args.args[0].data))

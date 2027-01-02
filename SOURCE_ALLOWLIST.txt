@@ -7,6 +7,7 @@ CUSTOMER-INFO-ARTIFACT-REVIEW.md
 DESCRIBED-SCHOLARLY-RESEARCH.md
 DESCRIBED-STATIC-BUILD.md
 ENGINEERING.md
+EXPANDED-CONTEXT-REVIEW-20270102.md
 FAIR-JUDGE-ADMISSION-REVIEW.md
 FINAL-COMBINED-REVIEW.md
 FINAL-PRODUCT-INTEGRATION.md
@@ -16,12 +17,14 @@ JUDGE_CONVERSATION_VOICE.md
 JUDGE_OFFLINE_BROWSER.md
 LIVE-RELEASE-20270101.md
 MULTIPAGE-SITES.md
+NATURAL-PROJECT-WORKFLOW-REVIEW.md
 NATURAL-SOURCE-VOICE-REVIEW.md
 PHANTOM_LANGUAGES.md
 PHANTOM_PERSONA.md
 POCKET-VOICE-LICENSE.txt
 PRODUCT-LANGUAGE-REVIEW.md
 PROJECT-REVISIONS-REVIEW.md
+PUBLIC-REALTIME-TRANSPORT-REVIEW.md
 PUBLIC-SOURCE-RELEASE.md
 PUBLIC-WEB-REVIEW.md
 README.md
@@ -52,6 +55,7 @@ judge-handsfree.test.cjs
 judge-locales.js
 judge-locales.test.cjs
 judge-mic-worklet.js
+judge-natural-project-workflow.test.cjs
 judge-realtime.js
 judge-realtime.test.mjs
 judge-recorded-voice.js
@@ -139,6 +143,7 @@ test_judge_described_build.py
 test_judge_described_build_cap.py
 test_judge_described_research.py
 test_judge_design_ast.py
+test_judge_expanded_context.py
 test_judge_fair_policy.py
 test_judge_grounded_synthesis.py
 test_judge_image_artifacts.py
@@ -147,12 +152,14 @@ test_judge_locale.py
 test_judge_muse.py
 test_judge_muse_build.py
 test_judge_muse_voice.py
+test_judge_natural_project_workflow.py
 test_judge_natural_source.py
 test_judge_node_preview.py
 test_judge_notes_browser.py
 test_judge_persona.py
 test_judge_primary_evidence.py
 test_judge_project_revisions.py
+test_judge_public_realtime.py
 test_judge_public_web.py
 test_judge_realtime.py
 test_judge_relevance.py
